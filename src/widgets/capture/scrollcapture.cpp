@@ -9,6 +9,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -824,15 +825,37 @@ int runScrollCapture(QSharedMemory& lock)
                                          ? QObject::tr("Copy")
                                          : QObject::tr("Save"));
         actions->addWidget(button);
-        const auto key =
-          ConfigHandler().shortcut(QVariant::fromValue(action).toString());
-        button->setShortcut(QKeySequence(key));
-        QObject::connect(
-          button, &QPushButton::clicked, editor, [editor, action]() {
-              editor->exportEditorImage(action);
-          });
+        editor->bindEditorExport(button, action);
     }
-    new QShortcut(Qt::Key_Escape, overview, &window, &QWidget::close);
+    auto* escape = new QShortcut(Qt::Key_Escape, overview);
+    QObject::connect(escape, &QShortcut::activated, overview, [&window]() {
+        if (!ConfigHandler().showQuitPrompt()) {
+            window.close();
+            return;
+        }
+        // The editor is hidden on this page. Parent the prompt to the
+        // visible window and avoid entering a nested modal event loop.
+        auto* prompt = new QMessageBox(
+          QMessageBox::Question,
+          CaptureWidget::tr("Quit Capture"),
+          CaptureWidget::tr("Are you sure you want to quit capture?"),
+          QMessageBox::Yes | QMessageBox::No,
+          &window);
+        prompt->setAttribute(Qt::WA_DeleteOnClose);
+        prompt->setDefaultButton(QMessageBox::No);
+        prompt->setCheckBox(
+          new QCheckBox(CaptureWidget::tr("Do not show this again")));
+        QObject::connect(
+          prompt, &QDialog::finished, &window, [prompt, &window](int result) {
+              if (prompt->checkBox()->isChecked()) {
+                  ConfigHandler().setShowQuitPrompt(false);
+              }
+              if (result == QMessageBox::Yes) {
+                  window.close();
+              }
+          });
+        prompt->open();
+    });
     const auto available =
       screen ? screen->availableGeometry()
              : QGuiApplication::primaryScreen()->availableGeometry();

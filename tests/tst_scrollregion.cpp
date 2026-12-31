@@ -206,6 +206,17 @@ void TestScrollRegion::terminal()
     QPainter(&tallNext).fillRect(707, 160, 10, 100, Qt::gray);
     QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
 
+    // A moving marker across a rule must survive a scrollbar retry.
+    if (step == 100) {
+        for (auto* image : { &tallFirst, &tallNext }) {
+            QPainter painter(image);
+            painter.fillRect(165, 50, 1, 280, Qt::black);
+            painter.fillRect(
+              150, image == &tallFirst ? 215 : 115, 12, 10, Qt::red);
+        }
+        QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
+    }
+
     // A thumb moving down next to the stationary sidebar can appear to
     // move up by its own height when matching the exposed background.
     for (auto* image : { &first, &next }) {

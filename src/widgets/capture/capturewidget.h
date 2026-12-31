@@ -29,6 +29,7 @@
 
 class QLabel;
 class QPaintEvent;
+class QPushButton;
 class QResizeEvent;
 class QMouseEvent;
 class QScreen;
@@ -57,7 +58,7 @@ public:
 
     QPixmap pixmap();
     void updateEditorViewport();
-    void exportEditorImage(CaptureTool::Type action);
+    void bindEditorExport(QPushButton* button, CaptureTool::Type action);
     void setCaptureToolObjects(const CaptureToolObjects& captureToolObjects);
 #if !defined(DISABLE_UPDATE_CHECKER)
     void showAppUpdateNotification(const QString& appLatestVersion,

@@ -104,7 +104,45 @@ QList<QRect> split(const QImage& image, QRect area, int minimum, bool columns)
     return parts;
 }
 
-QRect movingRegion(const QImage& a, const QImage& b, int dy, bool fullHeight)
+// Only remove a column on retry if all its changes are explained by
+// a solid thumb translating down a uniform track. Text that moves up
+// across a separator must not be discarded along with the scrollbar.
+bool downwardThumb(const QImage& a, const QImage& b, int x)
+{
+    int start = 0;
+    int end = a.height() - 1;
+    while (start <= end && line(a, start)[x] == line(b, start)[x]) {
+        ++start;
+    }
+    while (end > start && line(a, end)[x] == line(b, end)[x]) {
+        --end;
+    }
+    if (start >= end) {
+        return false;
+    }
+    const auto thumb = line(a, start)[x];
+    const auto track = line(b, start)[x];
+    if ((start > 0 && line(a, start - 1)[x] != track) ||
+        (end + 1 < a.height() && line(b, end + 1)[x] != track)) {
+        return false;
+    }
+    int shift = 1;
+    while (start + shift < end && line(b, start + shift)[x] == track) {
+        ++shift;
+    }
+    if (2 * shift >= end - start + 1) {
+        return false;
+    }
+    for (int y = start; y <= end; ++y) {
+        if (line(a, y)[x] != (y <= end - shift ? thumb : track) ||
+            line(b, y)[x] != (y < start + shift ? track : thumb)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QRect movingRegion(const QImage& a, const QImage& b, int dy, bool checkThumbs)
 {
     // Require both the source and destination to have changed in place.
     // This excludes stationary controls and most uniform background pixels.
@@ -152,9 +190,7 @@ QRect movingRegion(const QImage& a, const QImage& b, int dy, bool fullHeight)
     // contradictory motion at the other edge, initially within the overlap:
     // a fixed toolbar replacing scrolled-out text is not a contradiction.
     QVector<int> conflicts(w);
-    const int start = fullHeight ? 0 : top;
-    const int stop = fullHeight ? h - dy : bottom - dy + 1;
-    for (int y = start; y < stop; ++y) {
+    for (int y = top; y <= bottom - dy; ++y) {
         const auto* from = line(a, y + dy);
         const auto* to = line(b, y);
         const auto* old = line(a, y);
@@ -170,7 +206,8 @@ QRect movingRegion(const QImage& a, const QImage& b, int dy, bool fullHeight)
     int firstColumn = w;
     int lastColumn = -1;
     for (int x = 0; x < w; ++x) {
-        if (columns[x] <= conflicts[x]) {
+        if (columns[x] <= conflicts[x] ||
+            (checkThumbs && downwardThumb(a, b, x))) {
             columns[x] = 0;
         }
         if (columns[x] >= 3) {
@@ -236,9 +273,8 @@ QRect movingRegion(const QImage& a, const QImage& b, int dy, bool fullHeight)
     }
     if (badRows > (bottom - top + 1 - dy) / 5) {
         // The opposite edge of a tall scrollbar may lie outside the
-        // estimated overlap. Retry once using the full height for conflict
-        // counts, keeping all other width and overlap checks unchanged.
-        return fullHeight ? QRect() : movingRegion(a, b, dy, true);
+        // estimated overlap. Retry once excluding confirmed downward motion.
+        return checkThumbs ? QRect() : movingRegion(a, b, dy, true);
     }
     return QRect(QPoint(left, top), QPoint(right, bottom));
 }

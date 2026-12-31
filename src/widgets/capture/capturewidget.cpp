@@ -37,6 +37,7 @@
 #include <QMessageBox>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -1366,14 +1367,26 @@ void CaptureWidget::wheelEvent(QWheelEvent* e)
     setToolSize(m_context.toolSize + toolSizeOffset);
 }
 
-void CaptureWidget::exportEditorImage(CaptureTool::Type action)
+void CaptureWidget::bindEditorExport(QPushButton* button,
+                                     CaptureTool::Type action)
 {
-    if (!m_context.fullscreen && (action == CaptureTool::TYPE_COPY ||
-                                  action == CaptureTool::TYPE_SAVE)) {
-        if (auto* tool = m_tools.value(action)) {
-            tool->pressed(m_context);
-        }
+    if (m_context.fullscreen || (action != CaptureTool::TYPE_COPY &&
+                                 action != CaptureTool::TYPE_SAVE)) {
+        return;
     }
+    auto* tool = m_tools.value(action);
+    if (!tool) {
+        button->setEnabled(false);
+        return;
+    }
+    const auto key =
+      ConfigHandler().shortcut(QVariant::fromValue(action).toString());
+    if (!key.isEmpty()) {
+        newShortcut(QKeySequence(key), button, SLOT(click()));
+    }
+    connect(button, &QPushButton::clicked, this, [this, tool]() {
+        tool->pressed(m_context);
+    });
 }
 
 void CaptureWidget::updateEditorViewport()
