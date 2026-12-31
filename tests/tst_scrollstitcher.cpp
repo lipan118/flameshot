@@ -38,6 +38,7 @@ private slots:
     void stitchesInDevicePixels();
     void toleratesCursorAndScrollbar();
     void rejectsAmbiguousContent();
+    void numberedFiles_data();
     void numberedFiles();
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
@@ -81,8 +82,16 @@ void TestScrollStitcher::toleratesCursorAndScrollbar()
     QCOMPARE(stitcher.image(), source);
 }
 
+void TestScrollStitcher::numberedFiles_data()
+{
+    QTest::addColumn<int>("firstStroke");
+    QTest::newRow("wide first stroke") << 7;
+    QTest::newRow("thin first stroke") << 1;
+}
+
 void TestScrollStitcher::numberedFiles()
 {
+    QFETCH(int, firstStroke);
     // Many rows have the same icon, size and date. Only the small file
     // number distinguishes one row from the next on an otherwise wide view.
     QImage list(976, 1027, QImage::Format_ARGB32);
@@ -92,7 +101,8 @@ void TestScrollStitcher::numberedFiles()
             for (int x = 32; x < 96; ++x) {
                 list.setPixel(x, y, qRgb(y % 46, 64, 128));
             }
-            for (int x = 100; x < 107; ++x) {
+            const int stroke = y % 46 == 0 ? firstStroke : 7;
+            for (int x = 100; x < 100 + stroke; ++x) {
                 list.setPixel(x, y, qRgb(y / 46, y % 46, 0));
             }
         }

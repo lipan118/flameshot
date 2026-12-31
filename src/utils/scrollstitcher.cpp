@@ -105,6 +105,7 @@ int scrollOffset(const QImage& previous,
         int differentRows[3] = {};
         int groups = 0;
         int lastDifference = -1;
+        bool counted = false;
         for (int y = 0; y < overlap; ++y) {
             const auto* first = row(previous, y + dy);
             const auto* second = row(frame, y);
@@ -135,9 +136,16 @@ int scrollOffset(const QImage& previous,
             // Require separate groups as well. A single caret can span
             // every third of a short overlap. Count a new group only
             // after at least eight completely matching scanlines.
+            if (lastDifference >= 0 && y - lastDifference > 8) {
+                counted = false;
+            }
+            // The leading edge of a glyph can be only one pixel wide.
+            // Count the group on its first qualifying row, not its first
+            // difference, and never count the same group twice.
             if (exact && changed >= 3 && rowVote[y] == offset) {
-                if (lastDifference < 0 || y - lastDifference > 8) {
+                if (!counted) {
                     ++groups;
+                    counted = true;
                 }
                 ++differentRows[3 * y / overlap];
                 if (groups >= 3 && differentRows[0] >= 3 &&
