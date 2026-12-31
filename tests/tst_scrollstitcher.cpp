@@ -4,6 +4,7 @@
 
 #include <QTest>
 #include <algorithm>
+#include <utility>
 
 using Result = ScrollStitcher::Result;
 
@@ -343,9 +344,19 @@ void TestScrollStitcher::whiteFooter()
 
 void TestScrollStitcher::newObstruction()
 {
-    const auto source = page(687);
-    const auto first = source.copy(0, 0, 320, 480);
-    for (int dy : { 15, 98 }) {
+    for (const auto& [dy, lines] : { std::pair{ 15, false },
+                                     std::pair{ 98, false },
+                                     std::pair{ 98, true } }) {
+        auto source = page(687);
+        if (lines) {
+            // A scrolling separator can recur at the same screen position.
+            for (int y : { 367, 464, 562 }) {
+                std::fill_n(reinterpret_cast<QRgb*>(source.scanLine(y)) + 220,
+                            90,
+                            qRgb(133, 133, 133));
+            }
+        }
+        const auto first = source.copy(0, 0, 320, 480);
         ScrollStitcher stitcher;
         QCOMPARE(stitcher.append(first), Result::Appended);
         auto second = source.copy(0, dy, 320, 480);

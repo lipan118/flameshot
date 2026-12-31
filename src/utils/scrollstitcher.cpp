@@ -186,11 +186,12 @@ bool stationaryFooter(const QImage& previous,
     int background = 0;
     QVector<bool> bordered(width, false);
     for (int y = current.height() - band; y < current.height(); ++y) {
-        const auto* prior = row(previous, y - 1);
+        const int nextY = qMin(y + 1, current.height() - 1);
+        const auto* below = row(previous, nextY);
         const auto* old = row(previous, y);
         const auto* above = row(previous, y - dy);
         const auto* aligned = row(current, y - dy);
-        const auto* before = row(current, y - 1);
+        const auto* next = row(current, nextY);
         const auto* now = row(current, y);
         for (int x = 0; x < width; ++x) {
             // A white badge can match the page background. Its fixed
@@ -198,8 +199,6 @@ bool stationaryFooter(const QImage& previous,
             // column changes. A blank area alone provides no evidence.
             if (old[x] != now[x]) {
                 bordered[x] = false;
-            } else if (prior[x] == before[x] && prior[x] != old[x]) {
-                bordered[x] = true;
             }
             if (old[x] == aligned[x]) {
                 continue;
@@ -207,6 +206,12 @@ bool stationaryFooter(const QImage& previous,
             if (old[x] == now[x]) {
                 if (old[x] != above[x]) {
                     ++fixed;
+                    // Only anchor an edge that disagrees with the
+                    // scrolling content. Repeated list separators can
+                    // stay at the same position and also align exactly.
+                    if (below[x] == next[x] && below[x] != old[x]) {
+                        bordered[x] = true;
+                    }
                 } else if (!bordered[x]) {
                     ++background;
                 }
