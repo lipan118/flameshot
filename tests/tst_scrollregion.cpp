@@ -40,6 +40,7 @@ private slots:
     void numberedDocument();
     void gutterOnly();
     void document();
+    void terminal_data();
     void terminal();
     void noScroll();
 };
@@ -94,6 +95,12 @@ void TestScrollRegion::gutterOnly()
                     image->setPixel(x, y, qRgb(30, 30, 30));
                 }
             }
+        }
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 80, 110 }), QRect());
+    for (auto* image : { &first, &next }) {
+        for (int y = 0; y < image->height(); ++y) {
+            image->setPixel(719, y, image->pixel(0, y));
         }
     }
     QCOMPARE(detectScrollRegion(first, next, { 80, 110 }), QRect());
@@ -155,11 +162,20 @@ void TestScrollRegion::document()
     QCOMPARE(detectScrollRegion(first, next, { 719, 419 }), body);
 }
 
+void TestScrollRegion::terminal_data()
+{
+    QTest::addColumn<QRect>("body");
+    QTest::addColumn<int>("step");
+    QTest::newRow("normal") << QRect(148, 50, 430, 280) << 50;
+    QTest::newRow("tall fixed bars") << QRect(148, 75, 430, 225) << 75;
+}
+
 void TestScrollRegion::terminal()
 {
-    const QRect body(148, 50, 430, 280);
+    QFETCH(QRect, body);
+    QFETCH(int, step);
     auto first = view(body, 0);
-    auto next = view(body, 50);
+    auto next = view(body, step);
     for (auto* image : { &first, &next }) {
         for (int y = 0; y < image->height(); ++y) {
             if (y < body.top() || y > body.bottom()) {

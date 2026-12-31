@@ -139,29 +139,63 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     // This excludes stationary controls and most uniform background pixels.
     const int w = a.width();
     const int h = a.height();
-    // A scrollbar moving down can expose background that looks like
-    // upward motion. Check its other edge too: the exposed pixels agree
-    // with the document shift but the newly covered ones contradict it.
+    const int gutter = w / 32;
     QVector<int> columns(w);
+    int top = h;
+    int bottom = -1;
+    // Find an initial overlap using all columns. Recompute the extent
+    // after rejecting inconsistent columns such as a scrollbar.
+    const auto measure = [&](bool initial) {
+        top = h;
+        bottom = -1;
+        for (int y = 0; y < h - dy; ++y) {
+            const auto* from = line(a, y + dy);
+            const auto* to = line(b, y);
+            const auto* old = line(a, y);
+            const auto* now = line(b, y + dy);
+            int count = 0;
+            for (int x = 0; x < w; ++x) {
+                if (from[x] != to[x] || old[x] == to[x] || now[x] == from[x]) {
+                    continue;
+                }
+                if (initial) {
+                    ++columns[x];
+                }
+                if (columns[x] && x >= gutter && x < w - gutter &&
+                    ++count == 3) {
+                    top = std::min(top, y);
+                    bottom = y + dy;
+                    if (!initial) {
+                        break;
+                    }
+                }
+            }
+        }
+        return bottom - top - dy >= 8;
+    };
+    if (!measure(true)) {
+        return {};
+    }
+
+    // A thumb can expose background that appears to move up. Look for
+    // contradictory motion at the other edge, but only within the overlap:
+    // a fixed toolbar replacing scrolled-out text is not a contradiction.
     QVector<int> conflicts(w);
-    for (int y = 0; y < h - dy; ++y) {
+    for (int y = top; y <= bottom - dy; ++y) {
         const auto* from = line(a, y + dy);
         const auto* to = line(b, y);
         const auto* old = line(a, y);
         const auto* now = line(b, y + dy);
         for (int x = 0; x < w; ++x) {
-            if (from[x] == to[x]) {
-                if (old[x] != to[x] && now[x] != from[x]) {
-                    ++columns[x];
-                }
-            } else if (old[x] != to[x] || now[x] != from[x]) {
+            if (from[x] != to[x] && (old[x] != to[x] || now[x] != from[x])) {
                 ++conflicts[x];
             }
         }
     }
-    const int gutter = w / 32;
     int left = w;
     int right = -1;
+    int firstColumn = w;
+    int lastColumn = -1;
     for (int x = 0; x < w; ++x) {
         if (columns[x] <= conflicts[x]) {
             columns[x] = 0;
@@ -169,33 +203,15 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         if (columns[x] >= 3) {
             left = std::min(left, x);
             right = x;
-        }
-    }
-    // Require a usable overlap away from the gutters, but retain all
-    // supported columns, including line numbers across a fixed rule.
-    const int firstColumn = std::max(left, gutter);
-    const int lastColumn = std::min(right, w - 1 - gutter);
-    if (lastColumn - firstColumn < 16) {
-        return {};
-    }
-    int top = h;
-    int bottom = -1;
-    for (int y = 0; y < h - dy; ++y) {
-        const auto* from = line(a, y + dy);
-        const auto* to = line(b, y);
-        const auto* old = line(a, y);
-        const auto* now = line(b, y + dy);
-        int count = 0;
-        for (int x = firstColumn; x <= lastColumn; ++x) {
-            if (columns[x] && from[x] == to[x] && old[x] != to[x] &&
-                now[x] != from[x] && ++count == 3) {
-                top = std::min(top, y);
-                bottom = y + dy;
-                break;
+            if (x >= gutter && x < w - gutter) {
+                firstColumn = std::min(firstColumn, x);
+                lastColumn = x;
             }
         }
     }
-    if (bottom - top - dy < 8) {
+    // Require independent evidence inside the gutters before retaining
+    // moving edge content such as line numbers across a fixed rule.
+    if (lastColumn - firstColumn < 16 || !measure(false)) {
         return {};
     }
 
