@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "utils/scrollstitcher.h"
+
+#include <QTest>
+#include <algorithm>
+
+using Result = ScrollStitcher::Result;
+
+namespace {
+
+// Sparse, unique text-like rows separated by identical blank lines, with no
+// dependency on the platform's fonts, antialiasing or window system.
+QImage page(int height, int width = 320)
+{
+    QImage image(width, height, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    for (int y = 0; y < height; ++y) {
+        if (y % 16 < 6) {
+            continue;
+        }
+        for (int x = 20; x < std::min(220, width); ++x) {
+            if ((x / 5 + y / 16) % 3 && x % 5 != 0) {
+                image.setPixel(x, y, qRgb(y % 256, y / 256, 0));
+            }
+        }
+    }
+    return image;
+}
+
+} // namespace
+
+class TestScrollStitcher : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void stitchesInDevicePixels();
+    void toleratesCursorAndScrollbar();
+    void rejectsAmbiguousContent();
+    void rejectsInvalidFramesAndRecovers();
+    void respectsSizeLimit();
+};
+
+void TestScrollStitcher::stitchesInDevicePixels()
+{
+    QImage source = page(411);
+    source.setDevicePixelRatio(1.5);
+    ScrollStitcher stitcher;
+    QVERIFY(stitcher.image().isNull());
+    QCOMPARE(stitcher.height(), 0);
+    for (int y : { 0, 1, 100, 200, 259 }) {
+        const auto frame = source.copy(0, y, source.width(), 152);
+        QCOMPARE(stitcher.append(frame), Result::Appended);
+        QCOMPARE(stitcher.append(frame), Result::Unchanged);
+        QCOMPARE(stitcher.height(), y + frame.height());
+    }
+    QCOMPARE(stitcher.image().devicePixelRatio(), source.devicePixelRatio());
+    QCOMPARE(stitcher.image(), source);
+}
+
+void TestScrollStitcher::toleratesCursorAndScrollbar()
+{
+    const QImage source = page(280);
+    ScrollStitcher stitcher;
+    QCOMPARE(stitcher.append(source.copy(0, 0, 320, 200)), Result::Appended);
+    QImage next = source.copy(0, 80, 320, 200);
+    for (int y = 60; y < 80; ++y) {
+        for (int x = 312; x < 320; ++x) {
+            next.setPixel(x, y, qRgb(50, 50, 50));
+        }
+        next.setPixel(50, y, qRgb(0, 0, 0));
+    }
+    QCOMPARE(stitcher.append(next), Result::Appended);
+    QCOMPARE(stitcher.append(source.copy(0, 80, 320, 200)), Result::Unchanged);
+    QCOMPARE(stitcher.image(), source);
+}
+
+void TestScrollStitcher::rejectsAmbiguousContent()
+{
+    ScrollStitcher stitcher;
+    QImage stripes(320, 160, QImage::Format_ARGB32);
+    for (int y = 0; y < stripes.height(); ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(stripes.scanLine(y)),
+                    stripes.width(),
+                    qRgb(y % 16, 0, 0));
+    }
+    const auto start = stripes.copy(0, 0, 320, 120);
+    QCOMPARE(stitcher.append(start), Result::Appended);
+    QCOMPARE(stitcher.append(stripes.copy(0, 24, 320, 120)), Result::NoMatch);
+    QCOMPARE(stitcher.image(), start);
+
+    // Two otherwise convincing offsets in a sparse image. Both would pass
+    // the changed-pixel budget, so neither should be picked arbitrarily.
+    ScrollStitcher conflicting;
+    QImage before(320, 120, QImage::Format_ARGB32);
+    before.fill(Qt::white);
+    QImage after = before;
+    for (int y : { 30, 31, 32, 90, 91, 92 }) {
+        before.setPixel(64, y, qRgb(y, 0, 0));
+        after.setPixel(64, y - (y < 60 ? 10 : 20), qRgb(y, 0, 0));
+    }
+    QCOMPARE(conflicting.append(before), Result::Appended);
+    QCOMPARE(conflicting.append(after), Result::NoMatch);
+    QCOMPARE(conflicting.image(), before);
+}
+
+void TestScrollStitcher::rejectsInvalidFramesAndRecovers()
+{
+    const QImage source = page(500);
+    ScrollStitcher stitcher;
+    const QImage start = source.copy(0, 40, 320, 160);
+    QCOMPARE(stitcher.append(start), Result::Appended);
+    QCOMPARE(stitcher.append(QImage()), Result::NoMatch);
+    QCOMPARE(stitcher.append(source.copy(0, 0, 320, 160)), Result::NoMatch);
+    QCOMPARE(stitcher.append(source.copy(0, 180, 320, 160)), Result::NoMatch);
+    QCOMPARE(stitcher.append(source.copy(0, 320, 320, 160)), Result::NoMatch);
+    QCOMPARE(stitcher.append(source.copy(0, 96, 319, 160)), Result::NoMatch);
+    QImage next = source.copy(0, 96, 320, 160);
+    next.setDevicePixelRatio(2);
+    QCOMPARE(stitcher.append(next), Result::NoMatch);
+    next.setDevicePixelRatio(1);
+    QImage changed = next;
+    for (int y = 30; y < 50; ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(changed.scanLine(y)),
+                    changed.width(),
+                    qRgb(0, 0, 0));
+    }
+    QCOMPARE(stitcher.append(changed), Result::NoMatch);
+    QCOMPARE(stitcher.image(), start);
+    QCOMPARE(stitcher.append(next.convertToFormat(QImage::Format_RGB888)),
+             Result::Appended);
+    QCOMPARE(stitcher.image(), source.copy(0, 40, 320, 216));
+}
+
+void TestScrollStitcher::respectsSizeLimit()
+{
+    ScrollStitcher stitcher;
+    const QImage source = page(32768, 32);
+    QCOMPARE(stitcher.append(source), Result::LimitReached);
+    const auto start = source.copy(0, 0, 32, 32767);
+    QCOMPARE(stitcher.append(start), Result::Appended);
+    QCOMPARE(stitcher.append(source.copy(0, 1, 32, 32767)),
+             Result::LimitReached);
+    QCOMPARE(stitcher.image(), start);
+}
+
+QTEST_APPLESS_MAIN(TestScrollStitcher)
+
+#include "tst_scrollstitcher.moc"

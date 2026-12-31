@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <QImage>
+#include <QVector>
+
+/// Stitches overlapping views of a vertically scrolling region, in device
+/// pixels. Only an Appended result changes the last accepted view.
+class ScrollStitcher
+{
+public:
+    enum class Result
+    {
+        Appended,
+        Unchanged,
+        NoMatch,
+        LimitReached
+    };
+
+    Result append(const QImage& frame);
+    QImage image() const;
+    int height() const { return m_height; }
+
+private:
+    QImage m_previous;
+    QVector<QImage> m_strips;
+    int m_height = 0;
+};

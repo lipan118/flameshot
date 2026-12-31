@@ -51,11 +51,12 @@ class CaptureWidget : public QWidget
 
 public:
     explicit CaptureWidget(const CaptureRequest& req,
-                           bool fullScreen = true,
+                           const QPixmap& image = {},
                            QWidget* parent = nullptr);
     ~CaptureWidget();
 
     QPixmap pixmap();
+    void updateEditorViewport();
     void setCaptureToolObjects(const CaptureToolObjects& captureToolObjects);
 #if !defined(DISABLE_UPDATE_CHECKER)
     void showAppUpdateNotification(const QString& appLatestVersion,

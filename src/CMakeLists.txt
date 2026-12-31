@@ -106,6 +106,20 @@ if(MSVC)
     endif()
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(X11 QUIET)
+    if(TARGET X11::Xtst)
+        target_sources(flameshot PRIVATE
+            utils/scrollstitcher.cpp
+            utils/scrollstitcher.h
+            widgets/capture/scrollcapture.cpp
+            widgets/capture/scrollcapture.h
+        )
+        target_link_libraries(flameshot X11::Xtst)
+        target_compile_definitions(flameshot PRIVATE HAVE_X11_SCROLL_CAPTURE)
+    endif()
+endif()
+
 add_subdirectory(cli)
 add_subdirectory(config)
 add_subdirectory(core)

@@ -55,7 +55,7 @@ auto const MOUSE_WHEEL_TRESHOLD = 60;
 // enableSaveWindow
 
 CaptureWidget::CaptureWidget(const CaptureRequest& req,
-                             bool fullScreen,
+                             const QPixmap& image,
                              QWidget* parent)
   : QWidget(parent)
   , m_toolSizeByKeyboard(0)
@@ -106,7 +106,13 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     m_uiColor = m_config.uiColor();
     m_contrastUiColor = m_config.contrastUiColor();
     setMouseTracking(true);
+    const bool fullScreen = image.isNull();
     initContext(fullScreen, req);
+    if (!fullScreen) {
+        m_context.screenshot = image;
+        m_context.origScreenshot = image;
+        setFixedSize(image.size() / image.devicePixelRatio());
+    }
 
     ScreenGrabber grabber;
     QScreen* selectedScreen = nullptr;
@@ -298,7 +304,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     OverlayMessage::init(this, overlayArea);
     m_overlay = OverlayMessage::instance();
 
-    if (m_config.showHelp()) {
+    if (fullScreen && m_config.showHelp()) {
         initHelpMessage();
         OverlayMessage::push(m_helpMessage);
     }
@@ -328,7 +334,9 @@ CaptureWidget::~CaptureWidget()
         lastRegion.setBottom(lastRegion.bottom() * scale);
         lastRegion.setLeft(lastRegion.left() * scale);
         lastRegion.setRight(lastRegion.right() * scale);
-        setLastRegion(lastRegion);
+        if (m_context.fullscreen) {
+            setLastRegion(lastRegion);
+        }
         QRect geometry(m_context.selection);
         geometry.setTopLeft(geometry.topLeft() + m_context.widgetOffset);
         Flameshot::instance()->exportCapture(
@@ -1280,6 +1288,10 @@ void CaptureWidget::keyReleaseEvent(QKeyEvent* e)
 
 void CaptureWidget::wheelEvent(QWheelEvent* e)
 {
+    if (!m_context.fullscreen && !m_activeTool) {
+        e->ignore(); // Let the enclosing scroll area navigate the image.
+        return;
+    }
     /* Mouse scroll usually gives value 120, not more or less, just how many
      * times.
      * Touchpad gives the value 2 or more (usually 2-8), it doesn't give
@@ -1316,19 +1328,36 @@ void CaptureWidget::wheelEvent(QWheelEvent* e)
     setToolSize(m_context.toolSize + toolSizeOffset);
 }
 
+void CaptureWidget::updateEditorViewport()
+{
+    if (m_context.fullscreen || !parentWidget()) {
+        return;
+    }
+    // The scroll area can be much shorter than the image. Position controls
+    // against the visible portion, without cropping the exported selection.
+    const QRect view =
+      rect().intersected(parentWidget()->rect().translated(-pos()));
+    if (view.isEmpty() || !view.intersects(m_selection->geometry())) {
+        return;
+    }
+    m_buttonHandler->updateScreenRegions(view);
+    m_buttonHandler->updatePosition(m_selection->geometry().intersected(view));
+}
+
 void CaptureWidget::resizeEvent(QResizeEvent* e)
 {
     QWidget::resizeEvent(e);
     m_context.widgetOffset = mapToGlobal(QPoint(0, 0));
     if (!m_context.fullscreen) {
         m_panel->setFixedHeight(height());
-        m_buttonHandler->updateScreenRegions(rect());
+        updateEditorViewport();
     }
 }
 
 void CaptureWidget::moveEvent(QMoveEvent* e)
 {
     QWidget::moveEvent(e);
+    updateEditorViewport();
     m_context.widgetOffset = mapToGlobal(QPoint(0, 0));
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     // If a compositor moved the window to the wrong screen, move it back
@@ -1539,7 +1568,9 @@ void CaptureWidget::initSelection()
             OverlayMessage::push(m_helpMessage);
         }
     });
-    if (!initialSelection.isNull()) {
+    if (!m_context.fullscreen) {
+        initialSelection = rect();
+    } else if (!initialSelection.isNull()) {
         const qreal scale = m_context.screenshot.devicePixelRatio();
         initialSelection.setTop(initialSelection.top() / scale);
         initialSelection.setBottom(initialSelection.bottom() / scale);
@@ -1549,7 +1580,9 @@ void CaptureWidget::initSelection()
     m_selection->setGeometry(initialSelection);
     m_selection->setVisible(!initialSelection.isNull());
     if (!initialSelection.isNull()) {
-        m_context.selection = extendedRect(m_selection->geometry());
+        m_context.selection = m_context.fullscreen
+                                ? extendedRect(m_selection->geometry())
+                                : m_context.screenshot.rect();
         emit m_selection->geometrySettled();
     }
 }

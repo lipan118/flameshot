@@ -20,6 +20,9 @@
 #include "utils/filenamehandler.h"
 #include "utils/pathinfo.h"
 #include "utils/valuehandler.h"
+#ifdef HAVE_X11_SCROLL_CAPTURE
+#include "widgets/capture/scrollcapture.h"
+#endif
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include "core/flameshotdbusadapter.h"
@@ -34,6 +37,7 @@
 #include <QSharedMemory>
 #include <QTimer>
 #include <QTranslator>
+#include <memory>
 
 // Required for saving button list QList<CaptureTool::Type>
 Q_DECLARE_METATYPE(QList<int>)
@@ -430,6 +434,12 @@ int main(int argc, char* argv[])
 
     // Relationships
     parser.AddArgument(guiArgument);
+#ifdef HAVE_X11_SCROLL_CAPTURE
+    CommandArgument scrollArgument(
+      QStringLiteral("scroll"),
+      QObject::tr("Capture a vertically scrolling region on X11."));
+    parser.AddArgument(scrollArgument);
+#endif
     parser.AddArgument(screenArgument);
     parser.AddArgument(fullArgument);
     parser.AddArgument(launcherArgument);
@@ -481,6 +491,14 @@ int main(int argc, char* argv[])
         Flameshot* flameshot = Flameshot::instance();
         flameshot->launcher();
         qApp->exec();
+#ifdef HAVE_X11_SCROLL_CAPTURE
+    } else if (parser.isSet(scrollArgument)) {
+        reinitializeAsQApplication(argc, argv, translator, qtTranslator);
+        std::unique_ptr<QSharedMemory> lock(guiMutexLock());
+        const int result = lock ? runScrollCapture() : E_ABORTED;
+        delete qApp;
+        return result;
+#endif
     } else if (parser.isSet(guiArgument)) { // GUI
         reinitializeAsQApplication(argc, argv, translator, qtTranslator);
 

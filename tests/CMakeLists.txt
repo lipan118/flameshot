@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Core Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Test)
 
 set(CMAKE_AUTOMOC ON)
 
@@ -33,3 +33,13 @@ target_include_directories(tst_resizehandles PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_resizehandles PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME resizehandles COMMAND tst_resizehandles)
+
+add_executable(tst_scrollstitcher
+  tst_scrollstitcher.cpp
+  ${CMAKE_SOURCE_DIR}/src/utils/scrollstitcher.cpp
+)
+
+target_include_directories(tst_scrollstitcher PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_scrollstitcher PRIVATE Qt6::Gui Qt6::Test)
+
+add_test(NAME scrollstitcher COMMAND tst_scrollstitcher)
