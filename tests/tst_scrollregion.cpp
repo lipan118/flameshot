@@ -37,6 +37,7 @@ private slots:
     void splitWindow();
     void scrollbar();
     void edgeContent();
+    void gutterOnly();
     void document();
     void terminal();
     void noScroll();
@@ -73,6 +74,28 @@ void TestScrollRegion::splitWindow()
                               QRect(805, 0, 395, separator),
                               QRect(805, separator + 5, 395, 795 - separator) };
     QCOMPARE(detectScrollPanes(window, 100), panes);
+}
+
+void TestScrollRegion::gutterOnly()
+{
+    QImage first(720, 420, QImage::Format_RGB32);
+    first.fill(Qt::white);
+    auto next = first;
+    for (auto* image : { &first, &next }) {
+        for (int y = 0; y < image->height(); ++y) {
+            const int row = y + (image == &first ? 0 : 45);
+            for (int x = 0; x < 17; ++x) {
+                image->setPixel(x, y, qRgb(row % 256, row / 256, 0));
+            }
+            image->setPixel(18, y, qRgb(0, 0, 0));
+            if (row == 100 || row == 200) {
+                for (int x = 100; x < 103; ++x) {
+                    image->setPixel(x, y, qRgb(30, 30, 30));
+                }
+            }
+        }
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 80, 110 }), QRect());
 }
 
 void TestScrollRegion::edgeContent()
@@ -140,6 +163,14 @@ void TestScrollRegion::terminal()
     for (int y = 20; y < body.height(); y += 25) {
         first.setPixel(body.left() + 21, body.top() + y, qRgb(0, 0, 0));
         next.setPixel(body.left() + 21, body.top() + y, qRgb(0, 0, 0));
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
+
+    // A thumb moving down next to the stationary sidebar can appear to
+    // move up by its own height when matching the exposed background.
+    for (auto* image : { &first, &next }) {
+        QPainter painter(image);
+        painter.fillRect(707, image == &first ? 65 : 74, 10, 50, Qt::gray);
     }
     QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
 }

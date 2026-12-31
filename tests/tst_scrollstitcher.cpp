@@ -41,6 +41,8 @@ private slots:
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
     void stickyHeadingAppears();
+    void stalePointer();
+    void linkHover_data();
     void linkHover();
 };
 
@@ -183,13 +185,41 @@ void TestScrollStitcher::rejectsInvalidFramesAndRecovers()
     QCOMPARE(stitcher.image(), source.copy(0, 40, 320, 216));
 }
 
+void TestScrollStitcher::stalePointer()
+{
+    const auto source = page(672);
+    ScrollStitcher stitcher;
+    QCOMPARE(stitcher.append(source.copy(0, 0, 320, 480), false, 235),
+             Result::Appended);
+    QCOMPARE(stitcher.append(source.copy(0, 96, 320, 480), true, 390),
+             Result::Appended);
+    auto last = source.copy(0, 192, 320, 480);
+    for (int y = 230; y < 238; ++y) {
+        for (int x = 20; x < 200; ++x) {
+            if (last.pixel(x, y) != qRgb(255, 255, 255)) {
+                last.setPixel(x, y, qRgb(99, 168, 248));
+            }
+        }
+    }
+    QCOMPARE(stitcher.append(last, true, 390), Result::NoMatch);
+}
+
+void TestScrollStitcher::linkHover_data()
+{
+    QTest::addColumn<int>("nextY");
+    QTest::newRow("stationary pointer") << 235;
+    QTest::newRow("moving pointer") << 331;
+}
+
 void TestScrollStitcher::linkHover()
 {
+    QFETCH(int, nextY);
     const auto source = page(576);
     auto first = source.copy(0, 0, 320, 480);
     auto next = source.copy(0, 96, 320, 480);
     for (auto* image : { &first, &next }) {
-        for (int y = 230; y < 238; ++y) {
+        const int start = image == &first ? 230 : nextY - 5;
+        for (int y = start; y < start + 8; ++y) {
             for (int x = 20; x < 200; ++x) {
                 if (image->pixel(x, y) != qRgb(255, 255, 255)) {
                     image->setPixel(x, y, qRgb(99, 168, 248));
@@ -198,10 +228,10 @@ void TestScrollStitcher::linkHover()
         }
     }
     ScrollStitcher stitcher;
-    QCOMPARE(stitcher.append(first), Result::Appended);
+    QCOMPARE(stitcher.append(first, false, 235), Result::Appended);
     QCOMPARE(stitcher.append(next, true), Result::NoMatch);
     QCOMPARE(stitcher.append(next, true, 390), Result::NoMatch);
-    QCOMPARE(stitcher.append(next, true, 235), Result::Appended);
+    QCOMPARE(stitcher.append(next, true, nextY), Result::Appended);
     QCOMPARE(stitcher.height(), source.height());
     QCOMPARE(stitcher.image().copy(0, 480, 320, 96),
              source.copy(0, 480, 320, 96));

@@ -475,15 +475,15 @@ private:
         return allowed.contains(pixel) ? child : 0;
     }
 
-    ScrollStitcher::Result append(const QImage& image)
+    ScrollStitcher::Result append(const QImage& image, int pointerY)
     {
         using Result = ScrollStitcher::Result;
         if (!m_body.isEmpty()) {
             return m_stitcher.append(
-              image.copy(m_body), true, m_hint.y() - m_body.y());
+              image.copy(m_body), true, pointerY - m_body.y());
         }
         const auto result = m_stitcher.append(
-          image, m_stitcher.height() > image.height(), m_hint.y());
+          image, m_stitcher.height() > image.height(), pointerY);
         if ((result != Result::NoMatch && result != Result::Unchanged) ||
             m_stitcher.height() != image.height()) {
             return result;
@@ -496,8 +496,9 @@ private:
             return result;
         }
         ScrollStitcher cropped;
-        if (cropped.append(first.copy(body)) == Result::Appended &&
-            cropped.append(image.copy(body), true, m_hint.y() - body.y()) ==
+        if (cropped.append(first.copy(body), false, m_hint.y() - body.y()) ==
+              Result::Appended &&
+            cropped.append(image.copy(body), true, pointerY - body.y()) ==
               Result::Appended) {
             m_stitcher = std::move(cropped);
             m_body = body;
@@ -527,13 +528,15 @@ private:
             stop(tr("Could not read the selected area."));
             return;
         }
+        const QPoint pointer =
+          (QCursor::pos() - m_screen->geometry().topLeft() -
+           m_region.topLeft()) *
+          frame.devicePixelRatio();
         if (!hasCapture()) {
-            m_hint = (QCursor::pos() - m_screen->geometry().topLeft() -
-                      m_region.topLeft()) *
-                     frame.devicePixelRatio();
+            m_hint = pointer;
         }
         const int previousHeight = m_stitcher.height();
-        switch (append(frame.toImage())) {
+        switch (append(frame.toImage(), pointer.y())) {
             case ScrollStitcher::Result::Unchanged:
                 if (m_finishing) {
                     accept();

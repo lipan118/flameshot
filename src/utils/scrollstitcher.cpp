@@ -44,6 +44,7 @@ QHash<size_t, int> uniqueRows(const QImage& image,
 int scrollOffset(const QImage& previous,
                  const QImage& frame,
                  int viewportHeight,
+                 int previousY,
                  int pointerY,
                  int minVotes = 3)
 {
@@ -78,7 +79,8 @@ int scrollOffset(const QImage& previous,
     // A link under the pointer can change color in both frames. Only
     // allow extra differences near those two rows, and only for a motion
     // strongly supported by independent, pixel-identical scanlines.
-    const bool hover = pointerY >= 0 && pointerY < frame.height() &&
+    const bool hover = previousY >= 0 && previousY < frame.height() &&
+                       pointerY >= 0 && pointerY < frame.height() &&
                        offset > 0 &&
                        votes.value(offset) >= qMax(32, frame.height() / 8);
     const auto matches = [&](int dy) {
@@ -102,7 +104,7 @@ int scrollOffset(const QImage& previous,
                 continue;
             }
             const bool nearPointer =
-              hover && qMin(qAbs(y - pointerY), qAbs(y + dy - pointerY)) <=
+              hover && qMin(qAbs(y - pointerY), qAbs(y + dy - previousY)) <=
                          frame.height() / 32;
             for (int x = 0; x < width; ++x) {
                 if (first[x] == second[x]) {
@@ -155,7 +157,8 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
     int added =
       m_previous.isNull()
         ? current.height()
-        : scrollOffset(m_previous, current, current.height(), pointerY);
+        : scrollOffset(
+            m_previous, current, current.height(), m_pointerY, pointerY);
     if (added == -1 && allowHeader && current.height() >= 128) {
         // A sticky heading can appear after the moving pane was detected.
         // Only the top of the overlap is affected. Require stronger evidence
@@ -166,8 +169,12 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         const auto oldBody = m_previous.copy(body);
         const auto newBody = current.copy(body);
         if (!oldBody.isNull() && !newBody.isNull()) {
-            added = scrollOffset(
-              oldBody, newBody, current.height(), pointerY - body.top(), 12);
+            added = scrollOffset(oldBody,
+                                 newBody,
+                                 current.height(),
+                                 m_pointerY - body.top(),
+                                 pointerY - body.top(),
+                                 12);
         }
     }
     if (added < 0) {
@@ -191,6 +198,7 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
     }
     m_strips.append(strip);
     m_previous = current;
+    m_pointerY = pointerY;
     m_height += added;
     return Result::Appended;
 }

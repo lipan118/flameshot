@@ -165,12 +165,14 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
             bottom = y + dy;
         }
     }
-    int left = 0;
-    int right = w - 1;
-    while (left < w && columns[left] < 3) {
+    // Start inside the gutters: an isolated scrollbar beyond a fixed
+    // sidebar must not extend the body across that sidebar.
+    int left = gutter;
+    int right = w - 1 - gutter;
+    while (left <= right && columns[left] < 3) {
         ++left;
     }
-    while (right >= 0 && columns[right] < 3) {
+    while (right >= left && columns[right] < 3) {
         --right;
     }
     if (right - left < 16 || bottom - top - dy < 8) {
@@ -193,16 +195,33 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         }
         return false;
     };
-    while (left > 0 && !fixedColumn(left - 1, left)) {
+    // Once the body reaches a gutter, retain any moving edge text
+    // there, even if a thin rule separates it from the main text.
+    int marginLeft = gutter;
+    int marginRight = w - 1 - gutter;
+    for (int x = 0; x < gutter; ++x) {
+        if (columns[x] >= 3) {
+            marginLeft = std::min(marginLeft, x);
+        }
+        if (columns[w - 1 - x] >= 3) {
+            marginRight = std::max(marginRight, w - 1 - x);
+        }
+    }
+    while (left > 0 && ((left <= gutter && left > marginLeft) ||
+                        !fixedColumn(left - 1, left))) {
         --left;
     }
-    while (right + 1 < w && !fixedColumn(right + 1, right)) {
+    while (right + 1 < w && ((right >= w - 1 - gutter && right < marginRight) ||
+                             !fixedColumn(right + 1, right))) {
         ++right;
     }
 
     // Recover leading/trailing whitespace, without crossing fixed toolbars.
     const int begin = std::max(left, gutter);
     const int end = std::min(right + 1, w - gutter);
+    if (end <= begin) {
+        return {};
+    }
     auto matches = [&](int y) {
         return std::memcmp(line(a, y + dy) + begin,
                            line(b, y) + begin,

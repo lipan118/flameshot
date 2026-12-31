@@ -28,4 +28,5 @@ private:
     QImage m_previous;
     QVector<QImage> m_strips;
     int m_height = 0;
+    int m_pointerY = -1;
 };
