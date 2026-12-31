@@ -184,22 +184,30 @@ bool stationaryFooter(const QImage& previous,
     int budget = width * band / 200;
     int fixed = 0;
     int background = 0;
+    QVector<bool> bordered(width, false);
     for (int y = current.height() - band; y < current.height(); ++y) {
+        const auto* prior = row(previous, y - 1);
         const auto* old = row(previous, y);
         const auto* above = row(previous, y - dy);
         const auto* aligned = row(current, y - dy);
+        const auto* before = row(current, y - 1);
         const auto* now = row(current, y);
         for (int x = 0; x < width; ++x) {
+            // A white badge can match the page background. Its fixed
+            // border still identifies the pixels below it, until that
+            // column changes. A blank area alone provides no evidence.
+            if (old[x] != now[x]) {
+                bordered[x] = false;
+            } else if (prior[x] == before[x] && prior[x] != old[x]) {
+                bordered[x] = true;
+            }
             if (old[x] == aligned[x]) {
                 continue;
             }
             if (old[x] == now[x]) {
-                // A new obstruction over a uniform background also
-                // leaves the old screen position unchanged. Require
-                // a majority of distinct, stationary badge pixels.
                 if (old[x] != above[x]) {
                     ++fixed;
-                } else {
+                } else if (!bordered[x]) {
                     ++background;
                 }
             } else if (--budget < 0) {
