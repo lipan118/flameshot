@@ -40,6 +40,7 @@ private slots:
     void numberedDocument();
     void gutterOnly();
     void document();
+    void fullHeightMarker();
     void terminal_data();
     void terminal();
     void noScroll();
@@ -162,6 +163,22 @@ void TestScrollRegion::document()
     QCOMPARE(detectScrollRegion(first, next, { 719, 419 }), body);
 }
 
+void TestScrollRegion::fullHeightMarker()
+{
+    const QRect body(148, 0, 430, 420);
+    auto first = view(body, 0);
+    auto next = view(body, 245);
+    for (auto* image : { &first, &next }) {
+        QPainter painter(image);
+        painter.fillRect(147, 0, 1, 420, Qt::black);
+        painter.fillRect(165, 0, 1, 420, Qt::black);
+        painter.fillRect(578, 0, 120, 80, Qt::black);
+        painter.fillRect(150, image == &first ? 245 : 0, 12, 175, Qt::red);
+        painter.fillRect(707, image == &first ? 80 : 110, 10, 245, Qt::gray);
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
+}
+
 void TestScrollRegion::terminal_data()
 {
     QTest::addColumn<QRect>("body");
@@ -217,6 +234,13 @@ void TestScrollRegion::terminal()
           .fillRect(707, fixed ? 129 : 160, 10, 1, Qt::black);
         QCOMPARE(detectScrollRegion(borderedFirst, borderedNext, { 115, 328 }),
                  body);
+        if (fixed) {
+            QPainter(&borderedFirst).fillRect(707, 129, 10, 1, Qt::gray);
+            QPainter(&borderedNext).fillRect(707, 129, 10, 1, Qt::gray);
+            QCOMPARE(
+              detectScrollRegion(borderedFirst, borderedNext, { 115, 328 }),
+              body);
+        }
     }
 
     // A moving marker across a rule must survive a scrollbar retry.

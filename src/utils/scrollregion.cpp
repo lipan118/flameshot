@@ -120,18 +120,32 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
     if (start >= end) {
         return false;
     }
-    // A thumb has two distinct ends. If the apparent thumb continues
-    // into the stationary background it may instead be the space between
-    // two positions of a marker moving up. Keep that column in the image.
+    // A marker moving up can make its background look like a thumb
+    // moving down. If the ends blend into their surroundings or span
+    // the entire image, only trust an edge gutter with visible track
+    // beside the thumb in both frames.
     const auto track = line(b, start)[x];
-    if ((start > 0 && line(a, start - 1)[x] == line(a, start)[x]) ||
-        (end + 1 < a.height() && line(b, end + 1)[x] == line(b, end)[x])) {
-        return false;
+    const bool spansImage = start == 0 && end + 1 == a.height();
+    const bool blends =
+      (start > 0 && line(a, start - 1)[x] == line(a, start)[x]) ||
+      (end + 1 < a.height() && line(b, end + 1)[x] == line(b, end)[x]);
+    if (spansImage || blends) {
+        const int gutter = a.width() / 32;
+        if (x >= gutter && x < a.width() - gutter) {
+            return false;
+        }
+        const int mid = (start + end) / 2;
+        const auto onTrack = [&](int column) {
+            return line(a, mid)[column] == track &&
+                   line(b, mid)[column] == track;
+        };
+        const int edge = x < gutter ? 0 : a.width() - 1;
+        const int inner = x < gutter ? gutter - 1 : a.width() - gutter;
+        if (!onTrack(edge) && !onTrack(inner)) {
+            return false;
+        }
     }
-    // Require visible track at an end unless the thumb moved all the
-    // way from one image boundary to the other.
-    if ((start > 0 || end + 1 < a.height()) &&
-        (start == 0 || line(a, start - 1)[x] != track) &&
+    if (!spansImage && (start == 0 || line(a, start - 1)[x] != track) &&
         (end + 1 == a.height() || line(a, end + 1)[x] != track)) {
         return false;
     }
