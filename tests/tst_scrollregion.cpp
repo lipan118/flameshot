@@ -243,6 +243,25 @@ void TestScrollRegion::terminal()
         }
     }
 
+    if (step == 100) {
+        // A matching separator at either end of the gutter does not
+        // establish a track next to a marker moving up to the toolbar.
+        for (int rule : { 0, 21 }) {
+            auto leftFirst = tallFirst;
+            auto leftNext = tallNext;
+            for (auto* image : { &leftFirst, &leftNext }) {
+                QPainter painter(image);
+                painter.fillRect(147, 50, 1, 280, Qt::white);
+                const QColor ink(20, 20, 20);
+                painter.fillRect(21, 50, 1, 280, Qt::black);
+                painter.fillRect(rule, 50, 1, 280, ink);
+                painter.fillRect(1, image == &leftFirst ? 150 : 50, 5, 10, ink);
+            }
+            QCOMPARE(detectScrollRegion(leftFirst, leftNext, { 115, 328 }),
+                     QRect(0, 50, 578, 280));
+        }
+    }
+
     // A moving marker across a rule must survive a scrollbar retry.
     if (step == 100) {
         for (auto* image : { &tallFirst, &tallNext }) {

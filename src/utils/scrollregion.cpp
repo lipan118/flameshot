@@ -134,15 +134,35 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
         if (x >= gutter && x < a.width() - gutter) {
             return false;
         }
+        // Follow the changed band to its actual sides. An unrelated
+        // separator elsewhere in the gutter can have the same color.
         const int mid = (start + end) / 2;
-        const auto onTrack = [&](int column) {
-            return line(a, mid)[column] == track &&
-                   line(b, mid)[column] == track;
+        const auto partOfThumb = [&](int col) {
+            return line(a, start)[col] != track &&
+                   line(b, start)[col] == track && line(a, end)[col] == track &&
+                   line(b, end)[col] != track;
         };
-        const int edge = x < gutter ? 0 : a.width() - 1;
-        const int inner = x < gutter ? gutter - 1 : a.width() - gutter;
-        if (!onTrack(edge) && !onTrack(inner)) {
+        const int left = x < gutter ? 0 : a.width() - gutter;
+        const int right = left + gutter;
+        const auto onTrack = [&](int col) {
+            return line(a, mid)[col] == track && line(b, mid)[col] == track;
+        };
+        if (!onTrack(left) && !onTrack(right - 1)) {
             return false;
+        }
+        for (int direction : { -1, 1 }) {
+            int col = x + direction;
+            while (col >= left && col < right && partOfThumb(col)) {
+                col += direction;
+            }
+            // Require a strip of stationary track immediately adjacent
+            // to each visible side, not just a single divider pixel.
+            for (int i = 0; i < 2 && col >= 0 && col < a.width(); ++i) {
+                if (!onTrack(col)) {
+                    return false;
+                }
+                col += direction;
+            }
         }
     }
     if (!spansImage && (start == 0 || line(a, start - 1)[x] != track) &&
