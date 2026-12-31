@@ -353,7 +353,7 @@ void CaptureWidget::discardSilently()
 void CaptureWidget::setSharedShortcutsActive(bool active)
 {
     for (auto* shortcut :
-         findChildren<QShortcut*>(Qt::FindDirectChildrenOnly)) {
+         findChildren<QShortcut*>(QString(), Qt::FindDirectChildrenOnly)) {
         shortcut->setContext(Qt::ApplicationShortcut);
         shortcut->setEnabled(active);
     }
@@ -362,7 +362,7 @@ void CaptureWidget::setSharedShortcutsActive(bool active)
 void CaptureWidget::restoreWindowShortcuts()
 {
     for (auto* shortcut :
-         findChildren<QShortcut*>(Qt::FindDirectChildrenOnly)) {
+         findChildren<QShortcut*>(QString(), Qt::FindDirectChildrenOnly)) {
         shortcut->setContext(Qt::WindowShortcut);
         shortcut->setEnabled(true);
     }
