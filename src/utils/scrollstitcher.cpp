@@ -61,11 +61,15 @@ int scrollOffset(const QImage& previous,
     // Require three independent rows to agree on a single displacement,
     // with at least a quarter of the viewport left for verification.
     QHash<int, int> votes;
+    QVector<int> rowVote(frame.height(), -1);
     int offset = -1;
     for (auto it = after.cbegin(); it != after.cend(); ++it) {
         const int dy = before.value(it.key()) - it.value();
-        if (it.value() > 0 && dy >= 0 && dy <= 3 * frame.height() / 4 &&
-            ++votes[dy] == 3) {
+        if (it.value() <= 0 || dy < 0 || dy > 3 * frame.height() / 4) {
+            continue;
+        }
+        rowVote[it.value() - 1] = dy;
+        if (++votes[dy] == 3) {
             if (offset >= 0) {
                 return -1;
             }
@@ -83,6 +87,7 @@ int scrollOffset(const QImage& previous,
                        pointerY >= 0 && pointerY < frame.height() &&
                        offset > 0 &&
                        votes.value(offset) >= qMax(32, frame.height() / 8);
+    bool exact = votes.value(offset) >= 12;
     const auto matches = [&](int dy) {
         const int overlap = frame.height() - dy;
         int budget = width * overlap / 200;
@@ -97,12 +102,17 @@ int scrollOffset(const QImage& previous,
                 return false;
             }
         }
+        int differentRows[3] = {};
         for (int y = 0; y < overlap; ++y) {
             const auto* first = row(previous, y + dy);
             const auto* second = row(frame, y);
             if (std::memcmp(first, second, width * sizeof(QRgb)) == 0) {
                 continue;
             }
+            if (dy == offset) {
+                exact = false;
+            }
+            int changed = 0;
             const bool nearPointer =
               hover && qMin(qAbs(y - pointerY), qAbs(y + dy - previousY)) <=
                          frame.height() / 32;
@@ -110,9 +120,21 @@ int scrollOffset(const QImage& previous,
                 if (first[x] == second[x]) {
                     continue;
                 }
+                ++changed;
                 if (nearPointer && hoverBudget > 0) {
                     --hoverBudget;
                 } else if (--budget < 0) {
+                    return false;
+                }
+            }
+            // In a file list, most pixels repeat at each row stride. An
+            // exact join can rule out a near match if it disagrees on
+            // unique rows in all three sections of the overlap.
+            // Local changes such as a caret still leave it ambiguous.
+            if (exact && changed >= 3 && rowVote[y] == offset) {
+                ++differentRows[3 * y / overlap];
+                if (differentRows[0] >= 3 && differentRows[1] >= 3 &&
+                    differentRows[2] >= 3) {
                     return false;
                 }
             }

@@ -38,6 +38,7 @@ private slots:
     void stitchesInDevicePixels();
     void toleratesCursorAndScrollbar();
     void rejectsAmbiguousContent();
+    void numberedFiles();
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
     void stickyHeadingAppears();
@@ -78,6 +79,30 @@ void TestScrollStitcher::toleratesCursorAndScrollbar()
     QCOMPARE(stitcher.append(next), Result::Appended);
     QCOMPARE(stitcher.append(source.copy(0, 80, 320, 200)), Result::Unchanged);
     QCOMPARE(stitcher.image(), source);
+}
+
+void TestScrollStitcher::numberedFiles()
+{
+    // Many rows have the same icon, size and date. Only the small file
+    // number distinguishes one row from the next on an otherwise wide view.
+    QImage list(976, 1027, QImage::Format_ARGB32);
+    list.fill(Qt::white);
+    for (int y = 0; y < list.height(); ++y) {
+        if (y % 46 < 10) {
+            for (int x = 32; x < 96; ++x) {
+                list.setPixel(x, y, qRgb(y % 46, 64, 128));
+            }
+            for (int x = 100; x < 107; ++x) {
+                list.setPixel(x, y, qRgb(y / 46, y % 46, 0));
+            }
+        }
+    }
+    ScrollStitcher stitcher;
+    for (int y : { 0, 84, 168, 252 }) {
+        QCOMPARE(stitcher.append(list.copy(0, y, 976, 775), true, 293),
+                 Result::Appended);
+    }
+    QCOMPARE(stitcher.image(), list);
 }
 
 void TestScrollStitcher::rejectsAmbiguousContent()
