@@ -26,12 +26,8 @@ public:
 
 private:
     QImage m_previous;
-    struct Strip
-    {
-        QImage pixels;
-        int overlap;
-    };
-    QVector<Strip> m_strips;
+    QVector<QImage> m_strips;
+    int m_footerAt = -1;
     int m_height = 0;
     int m_pointerY = -1;
 };

@@ -183,8 +183,10 @@ bool stationaryFooter(const QImage& previous,
     const int width = current.width() - 2 * (current.width() / 32);
     int budget = width * band / 200;
     int fixed = 0;
+    int background = 0;
     for (int y = current.height() - band; y < current.height(); ++y) {
         const auto* old = row(previous, y);
+        const auto* above = row(previous, y - dy);
         const auto* aligned = row(current, y - dy);
         const auto* now = row(current, y);
         for (int x = 0; x < width; ++x) {
@@ -192,13 +194,20 @@ bool stationaryFooter(const QImage& previous,
                 continue;
             }
             if (old[x] == now[x]) {
-                ++fixed;
+                // A new obstruction over a uniform background also
+                // leaves the old screen position unchanged. Require
+                // a majority of distinct, stationary badge pixels.
+                if (old[x] != above[x]) {
+                    ++fixed;
+                } else {
+                    ++background;
+                }
             } else if (--budget < 0) {
                 return false;
             }
         }
     }
-    return fixed > width * band / 200;
+    return fixed > background && fixed > width * band / 200;
 }
 
 } // namespace
@@ -244,7 +253,7 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
                                  12);
         }
     }
-    int overlap = 0;
+    int footerAt = m_footerAt;
     if (added == -1 && allowHeader && current.height() >= 128) {
         // Retry without the bottom band, keeping the original displacement
         // range for ambiguity checks. Never retry an ambiguous join (-2).
@@ -257,7 +266,9 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
               oldBody, newBody, current.height(), m_pointerY, pointerY, 12);
             if (dy > 0 && stationaryFooter(m_previous, current, dy, band)) {
                 added = dy;
-                overlap = band;
+                if (footerAt < 0) {
+                    footerAt = m_strips.size();
+                }
             }
         }
     }
@@ -271,21 +282,18 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         return Result::LimitReached;
     }
 
-    // Replace the old badge with newly exposed pixels. A short final
-    // scroll may already fit the ordinary matching tolerance.
-    if (!m_strips.isEmpty() && m_strips.last().overlap > 0) {
-        overlap = m_strips.last().overlap;
-    }
+    // Once a footer is detected, take only the newly exposed rows
+    // above it. The latest viewport already holds the final footer.
+    const int end =
+      current.height() - (footerAt < 0 ? 0 : current.height() / 16);
     const auto strip = m_previous.isNull()
                          ? current
-                         : current.copy(0,
-                                        current.height() - added - overlap,
-                                        current.width(),
-                                        added + overlap);
+                         : current.copy(0, end - added, current.width(), added);
     if (strip.isNull()) {
         return Result::LimitReached;
     }
-    m_strips.append(Strip{ strip, overlap });
+    m_strips.append(strip);
+    m_footerAt = footerAt;
     m_previous = current;
     m_pointerY = pointerY;
     m_height += added;
@@ -303,13 +311,22 @@ QImage ScrollStitcher::image() const
     }
     result.setDevicePixelRatio(m_previous.devicePixelRatio());
     int y = 0;
-    for (const auto& strip : m_strips) {
-        y -= strip.overlap;
-        for (int i = 0; i < strip.pixels.height(); ++i) {
+    const int band = m_previous.height() / 16;
+    const auto copyRows = [&](const QImage& image, int start) {
+        for (int i = start; i < image.height(); ++i) {
             std::memcpy(result.scanLine(y++),
-                        strip.pixels.constScanLine(i),
-                        strip.pixels.width() * sizeof(QRgb));
+                        image.constScanLine(i),
+                        image.width() * sizeof(QRgb));
         }
+    };
+    for (int i = 0; i < m_strips.size(); ++i) {
+        if (i == m_footerAt) {
+            y -= band; // Replace the first covered rows exactly once.
+        }
+        copyRows(m_strips.at(i), 0);
+    }
+    if (m_footerAt >= 0) {
+        copyRows(m_previous, m_previous.height() - band);
     }
     return result;
 }

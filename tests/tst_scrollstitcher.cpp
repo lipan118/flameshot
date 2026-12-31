@@ -44,6 +44,7 @@ private slots:
     void respectsSizeLimit();
     void stickyHeadingAppears();
     void stationaryFooter();
+    void newObstruction();
     void stalePointer();
     void linkHover_data();
     void linkHover();
@@ -315,6 +316,25 @@ void TestScrollStitcher::stationaryFooter()
     badge(second, qRgb(0, 255, 0));
     QCOMPARE(changed.append(second, true), Result::NoMatch);
     QCOMPARE(changed.image(), first);
+}
+
+void TestScrollStitcher::newObstruction()
+{
+    const auto source = page(687);
+    const auto first = source.copy(0, 0, 320, 480);
+    for (int dy : { 15, 98 }) {
+        ScrollStitcher stitcher;
+        QCOMPARE(stitcher.append(first), Result::Appended);
+        auto second = source.copy(0, dy, 320, 480);
+        // The same blank background in both frames is not a fixed badge.
+        for (int y = 465 - dy; y < 480 - dy; ++y) {
+            std::fill_n(reinterpret_cast<QRgb*>(second.scanLine(y)) + 220,
+                        90,
+                        qRgb(0, 0, 0));
+        }
+        QCOMPARE(stitcher.append(second, true), Result::NoMatch);
+        QCOMPARE(stitcher.image(), first);
+    }
 }
 
 void TestScrollStitcher::stickyHeadingAppears()
