@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QBitArray>
 #include <QImage>
 #include <QVector>
 
@@ -27,6 +28,7 @@ public:
 private:
     QImage m_previous;
     QVector<QImage> m_strips;
+    QBitArray m_footerEvidence;
     int m_footerAt = -1;
     int m_height = 0;
     int m_pointerY = -1;

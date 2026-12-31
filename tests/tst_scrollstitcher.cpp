@@ -48,6 +48,7 @@ private slots:
     void whiteFooter_data();
     void whiteFooter();
     void newObstruction();
+    void repeatedThickSeparator_data();
     void repeatedThickSeparator();
     void stalePointer();
     void linkHover_data();
@@ -388,18 +389,41 @@ void TestScrollStitcher::newObstruction()
     }
 }
 
+void TestScrollStitcher::repeatedThickSeparator_data()
+{
+    QTest::addColumn<bool>("otherBadge");
+    QTest::newRow("first step") << false;
+    QTest::newRow("unrelated badge") << true;
+}
+
 void TestScrollStitcher::repeatedThickSeparator()
 {
+    QFETCH(bool, otherBadge);
+    const int start = otherBadge ? 98 : 0;
     auto source = page(687);
     for (int y : { 367, 463, 464, 561, 562 }) {
-        std::fill_n(reinterpret_cast<QRgb*>(source.scanLine(y)) + 220,
+        std::fill_n(reinterpret_cast<QRgb*>(source.scanLine(y + start)) + 220,
                     90,
                     qRgb(133, 133, 133));
     }
+    const auto frame = [&](int top) {
+        auto view = source.copy(0, top, 320, 480);
+        if (otherBadge) {
+            for (int y = 462; y < 480; ++y) {
+                std::fill_n(reinterpret_cast<QRgb*>(view.scanLine(y)) + 20,
+                            40,
+                            qRgb(201, 202, 203));
+            }
+        }
+        return view;
+    };
     ScrollStitcher stitcher;
-    const auto first = source.copy(0, 0, 320, 480);
-    QCOMPARE(stitcher.append(first), Result::Appended);
-    auto second = source.copy(0, 98, 320, 480);
+    if (otherBadge) {
+        QCOMPARE(stitcher.append(frame(0)), Result::Appended);
+    }
+    QCOMPARE(stitcher.append(frame(start), true), Result::Appended);
+    const auto accepted = stitcher.image();
+    auto second = frame(start + 98);
     // One row of a repeated separator is obscured, one still aligns.
     for (int y = 365; y < 382; ++y) {
         if (y != 366) {
@@ -409,7 +433,7 @@ void TestScrollStitcher::repeatedThickSeparator()
         }
     }
     QCOMPARE(stitcher.append(second, true), Result::NoMatch);
-    QCOMPARE(stitcher.image(), first);
+    QCOMPARE(stitcher.image(), accepted);
 }
 
 void TestScrollStitcher::stickyHeadingAppears()

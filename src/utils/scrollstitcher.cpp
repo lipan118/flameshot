@@ -179,15 +179,19 @@ bool stationaryFooter(const QImage& previous,
                       const QImage& current,
                       int dy,
                       int band,
-                      bool knownFooter)
+                      QBitArray& evidence)
 {
     const int width = current.width() - 2 * (current.width() / 32);
+    if (evidence.isEmpty()) {
+        evidence.resize(width * band);
+    }
     int budget = width * band / 200;
     int fixed = 0;
     int background = 0;
     QVector<bool> bordered(width, false);
     QVector<bool> fixedRun(width, false);
     for (int y = current.height() - band; y < current.height(); ++y) {
+        const int base = (y - (current.height() - band)) * width;
         const int nextY = qMin(y + 1, current.height() - 1);
         const auto* below = row(previous, nextY);
         const auto* old = row(previous, y);
@@ -200,6 +204,7 @@ bool stationaryFooter(const QImage& previous,
             // border still identifies the pixels below it, until that
             // column changes. A blank area alone provides no evidence.
             if (old[x] != now[x]) {
+                evidence.clearBit(base + x);
                 bordered[x] = false;
                 fixedRun[x] = false;
                 if (old[x] != aligned[x] && --budget < 0) {
@@ -207,16 +212,16 @@ bool stationaryFooter(const QImage& previous,
                 }
                 continue;
             }
-            // Only carry evidence across rows for an already confirmed
-            // footer. A partly obscured separator can mimic a thick edge
-            // in a single pair of frames.
-            if (!knownFooter) {
-                fixedRun[x] = false;
-            }
             if (old[x] != aligned[x]) {
                 if (old[x] != above[x]) {
                     ++fixed;
-                    fixedRun[x] = true;
+                    // Only propagate from a previously verified pixel
+                    // at this position. An unrelated badge or a new
+                    // separator cannot establish a multi-row edge.
+                    if (below[x] != old[x] || evidence.testBit(base + x)) {
+                        fixedRun[x] = true;
+                    }
+                    evidence.setBit(base + x);
                 } else if (!bordered[x]) {
                     ++background;
                 }
@@ -279,6 +284,7 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         }
     }
     int footerAt = m_footerAt;
+    QBitArray evidence;
     if (added == -1 && allowHeader && current.height() >= 128) {
         // Retry without the bottom band, keeping the original displacement
         // range for ambiguity checks. Never retry an ambiguous join (-2).
@@ -289,8 +295,9 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         if (!oldBody.isNull() && !newBody.isNull()) {
             const int dy = scrollOffset(
               oldBody, newBody, current.height(), m_pointerY, pointerY, 12);
-            if (dy > 0 && stationaryFooter(
-                            m_previous, current, dy, band, footerAt >= 0)) {
+            evidence = m_footerEvidence;
+            if (dy > 0 &&
+                stationaryFooter(m_previous, current, dy, band, evidence)) {
                 added = dy;
                 if (footerAt < 0) {
                     footerAt = m_strips.size();
@@ -318,6 +325,23 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
     if (strip.isNull()) {
         return Result::LimitReached;
     }
+    // An ordinary match can occur between footer retries. Invalidate
+    // any evidence whose screen pixel has changed in the meantime.
+    if (evidence.isEmpty() && !m_footerEvidence.isEmpty()) {
+        evidence = m_footerEvidence;
+        const int width = current.width() - 2 * (current.width() / 32);
+        const int top = current.height() - current.height() / 16;
+        for (int y = top; y < current.height(); ++y) {
+            const auto* old = row(m_previous, y);
+            const auto* now = row(current, y);
+            for (int x = 0; x < width; ++x) {
+                if (old[x] != now[x]) {
+                    evidence.clearBit((y - top) * width + x);
+                }
+            }
+        }
+    }
+    m_footerEvidence = evidence;
     m_strips.append(strip);
     m_footerAt = footerAt;
     m_previous = current;
