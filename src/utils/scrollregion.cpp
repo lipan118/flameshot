@@ -104,37 +104,8 @@ QList<QRect> split(const QImage& image, QRect area, int minimum, bool columns)
     return parts;
 }
 
-} // namespace
-
-QList<QRect> detectScrollPanes(const QImage& window, int minimumExtent)
+QRect movingRegion(const QImage& a, const QImage& b, int dy, bool fullHeight)
 {
-    const auto image = window.convertToFormat(QImage::Format_ARGB32);
-    if (image.isNull() || minimumExtent < 1) {
-        return {};
-    }
-    QList<QRect> panes;
-    const auto columns = split(image, image.rect(), minimumExtent, true);
-    for (const auto& column : columns) {
-        panes.append(split(image, column, minimumExtent, false));
-    }
-    return panes;
-}
-
-QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
-{
-    if (first.isNull() || first.size() != second.size() || first == second) {
-        return {};
-    }
-    const auto a = first.convertToFormat(QImage::Format_ARGB32);
-    const auto b = second.convertToFormat(QImage::Format_ARGB32);
-    if (a.isNull() || b.isNull()) {
-        return {};
-    }
-    const int dy = displacement(a, b, hint);
-    if (!dy) {
-        return {};
-    }
-
     // Require both the source and destination to have changed in place.
     // This excludes stationary controls and most uniform background pixels.
     const int w = a.width();
@@ -178,10 +149,12 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     }
 
     // A thumb can expose background that appears to move up. Look for
-    // contradictory motion at the other edge, but only within the overlap:
+    // contradictory motion at the other edge, initially within the overlap:
     // a fixed toolbar replacing scrolled-out text is not a contradiction.
     QVector<int> conflicts(w);
-    for (int y = top; y <= bottom - dy; ++y) {
+    const int start = fullHeight ? 0 : top;
+    const int stop = fullHeight ? h - dy : bottom - dy + 1;
+    for (int y = start; y < stop; ++y) {
         const auto* from = line(a, y + dy);
         const auto* to = line(b, y);
         const auto* old = line(a, y);
@@ -262,7 +235,44 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         }
     }
     if (badRows > (bottom - top + 1 - dy) / 5) {
-        return {};
+        // The opposite edge of a tall scrollbar may lie outside the
+        // estimated overlap. Retry once using the full height for conflict
+        // counts, keeping all other width and overlap checks unchanged.
+        return fullHeight ? QRect() : movingRegion(a, b, dy, true);
     }
     return QRect(QPoint(left, top), QPoint(right, bottom));
+}
+
+} // namespace
+
+QList<QRect> detectScrollPanes(const QImage& window, int minimumExtent)
+{
+    const auto image = window.convertToFormat(QImage::Format_ARGB32);
+    if (image.isNull() || minimumExtent < 1) {
+        return {};
+    }
+    QList<QRect> panes;
+    const auto columns = split(image, image.rect(), minimumExtent, true);
+    for (const auto& column : columns) {
+        panes.append(split(image, column, minimumExtent, false));
+    }
+    return panes;
+}
+
+QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
+{
+    if (first.isNull() || first.size() != second.size() || first == second) {
+        return {};
+    }
+    const auto a = first.convertToFormat(QImage::Format_ARGB32);
+    const auto b = second.convertToFormat(QImage::Format_ARGB32);
+    if (a.isNull() || b.isNull()) {
+        return {};
+    }
+    const int dy = displacement(a, b, hint);
+    if (!dy) {
+        return {};
+    }
+
+    return movingRegion(a, b, dy, false);
 }

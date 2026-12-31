@@ -7,6 +7,7 @@
 #include "utils/scrollregion.h"
 #include "utils/scrollstitcher.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
 #include <QHBoxLayout>
@@ -22,9 +23,12 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSharedMemory>
+#include <QShortcut>
 #include <QSocketNotifier>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <cstdlib>
 #include <memory>
 
@@ -653,6 +657,45 @@ private:
     QString m_error;
 };
 
+// Scale only the preview. Editing, saving and copying use the original
+// pixmap, including its device pixel ratio.
+class FitPreview : public QAbstractButton
+{
+public:
+    explicit FitPreview(const QPixmap& image)
+      : m_image(image)
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setCursor(Qt::PointingHandCursor);
+        setAccessibleName(QObject::tr("Open full-size editor"));
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor("#20242a"));
+        const auto dpr = devicePixelRatioF();
+        const auto target =
+          (m_image.size() / m_image.devicePixelRatio()).boundedTo(size()) * dpr;
+        if (target.isEmpty()) {
+            return;
+        }
+        const auto scaled = m_image.size().scaled(target, Qt::KeepAspectRatio);
+        if (m_fit.size() != scaled) {
+            m_fit = m_image.scaled(
+              scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+        m_fit.setDevicePixelRatio(dpr);
+        painter.drawPixmap((size() - m_fit.size() / dpr).width() / 2,
+                           (size() - m_fit.size() / dpr).height() / 2,
+                           m_fit);
+    }
+
+private:
+    QPixmap m_image;
+    QPixmap m_fit;
+};
+
 } // namespace
 
 int finishScrollCapture()
@@ -736,31 +779,70 @@ int runScrollCapture(QSharedMemory& lock)
     lock.detach();
     CaptureRequest request(CaptureRequest::GRAPHICAL_MODE);
 
-    QScrollArea area;
-    area.setWindowTitle(QObject::tr("Flameshot — Scrolling capture (%1 × %2)")
-                          .arg(image.width())
-                          .arg(image.height()));
+    QStackedWidget window;
+    window.setWindowTitle(QObject::tr("Flameshot — Scrolling capture (%1 × %2)")
+                            .arg(image.width())
+                            .arg(image.height()));
     auto pixmap = QPixmap::fromImage(std::move(image));
     if (pixmap.isNull()) {
         return E_GENERAL;
     }
+    auto* overview = new QWidget;
+    auto* layout = new QVBoxLayout(overview);
+    auto* preview = new FitPreview(pixmap);
+    layout->addWidget(preview, 1);
+    auto* actions = new QHBoxLayout;
+    layout->addLayout(actions);
+    auto* edit = new QPushButton(QObject::tr("Edit at actual size"));
+    actions->addWidget(edit);
+    actions->addStretch();
+    window.addWidget(overview);
+
+    auto* area = new QScrollArea;
     auto* editor = new CaptureWidget(request, pixmap);
-    area.setWidget(editor);
-    area.setAlignment(Qt::AlignCenter);
-    QObject::connect(editor, &QObject::destroyed, &area, &QWidget::close);
-    area.resize(
-      (editor->size() + QSize(32, 32))
-        .boundedTo(
-          QGuiApplication::primaryScreen()->availableGeometry().size() * 0.85));
-    for (auto* bar : { area.verticalScrollBar(), area.horizontalScrollBar() }) {
+    area->setWidget(editor);
+    area->setAlignment(Qt::AlignCenter);
+    window.addWidget(area);
+    QObject::connect(editor, &QObject::destroyed, &window, &QWidget::close);
+    for (auto* bar :
+         { area->verticalScrollBar(), area->horizontalScrollBar() }) {
         QObject::connect(bar,
                          &QScrollBar::rangeChanged,
                          editor,
                          &CaptureWidget::updateEditorViewport);
     }
-    area.show();
-    area.raise();
-    area.activateWindow();
-    editor->updateEditorViewport();
+
+    auto openEditor = [&window, area, editor]() {
+        window.setCurrentWidget(area);
+        editor->setFocus();
+        editor->updateEditorViewport();
+    };
+    QObject::connect(preview, &QAbstractButton::clicked, editor, openEditor);
+    QObject::connect(edit, &QPushButton::clicked, editor, openEditor);
+    for (auto action : { CaptureTool::TYPE_COPY, CaptureTool::TYPE_SAVE }) {
+        auto* button = new QPushButton(action == CaptureTool::TYPE_COPY
+                                         ? QObject::tr("Copy")
+                                         : QObject::tr("Save"));
+        actions->addWidget(button);
+        const auto key =
+          ConfigHandler().shortcut(QVariant::fromValue(action).toString());
+        button->setShortcut(QKeySequence(key));
+        QObject::connect(
+          button, &QPushButton::clicked, editor, [editor, action]() {
+              editor->exportEditorImage(action);
+          });
+    }
+    new QShortcut(Qt::Key_Escape, overview, &window, &QWidget::close);
+    const auto available =
+      screen ? screen->availableGeometry()
+             : QGuiApplication::primaryScreen()->availableGeometry();
+    const auto bounds = available.size() * 0.9;
+    window.resize((editor->size() + QSize(32, 80))
+                    .expandedTo(QSize(460, 260))
+                    .boundedTo(bounds));
+    window.move(available.center() - window.rect().center());
+    window.show();
+    window.raise();
+    window.activateWindow();
     return qApp->exec();
 }

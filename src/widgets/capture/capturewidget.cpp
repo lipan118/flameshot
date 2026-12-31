@@ -1366,6 +1366,16 @@ void CaptureWidget::wheelEvent(QWheelEvent* e)
     setToolSize(m_context.toolSize + toolSizeOffset);
 }
 
+void CaptureWidget::exportEditorImage(CaptureTool::Type action)
+{
+    if (!m_context.fullscreen && (action == CaptureTool::TYPE_COPY ||
+                                  action == CaptureTool::TYPE_SAVE)) {
+        if (auto* tool = m_tools.value(action)) {
+            tool->pressed(m_context);
+        }
+    }
+}
+
 void CaptureWidget::updateEditorViewport()
 {
     if (m_context.fullscreen || !parentWidget()) {

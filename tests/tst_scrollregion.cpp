@@ -166,6 +166,7 @@ void TestScrollRegion::terminal_data()
 {
     QTest::addColumn<QRect>("body");
     QTest::addColumn<int>("step");
+    QTest::newRow("large step") << QRect(148, 50, 430, 280) << 100;
     QTest::newRow("normal") << QRect(148, 50, 430, 280) << 50;
     QTest::newRow("tall fixed bars") << QRect(148, 75, 430, 225) << 75;
 }
@@ -198,6 +199,12 @@ void TestScrollRegion::terminal()
         next.setPixel(body.left() + 21, body.top() + y, qRgb(0, 0, 0));
     }
     QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
+
+    auto tallFirst = first;
+    auto tallNext = next;
+    QPainter(&tallFirst).fillRect(707, 130, 10, 100, Qt::gray);
+    QPainter(&tallNext).fillRect(707, 160, 10, 100, Qt::gray);
+    QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
 
     // A thumb moving down next to the stationary sidebar can appear to
     // move up by its own height when matching the exposed background.
