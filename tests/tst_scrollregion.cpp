@@ -206,6 +206,19 @@ void TestScrollRegion::terminal()
     QPainter(&tallNext).fillRect(707, 160, 10, 100, Qt::gray);
     QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
 
+    // A stationary track border and a moving thumb border must both
+    // preserve the body, even when the thumb touches the top of the track.
+    for (const bool fixed : { true, false }) {
+        auto borderedFirst = tallFirst;
+        auto borderedNext = tallNext;
+        QPainter(&borderedFirst)
+          .fillRect(707, fixed ? 129 : 130, 10, 1, Qt::black);
+        QPainter(&borderedNext)
+          .fillRect(707, fixed ? 129 : 160, 10, 1, Qt::black);
+        QCOMPARE(detectScrollRegion(borderedFirst, borderedNext, { 115, 328 }),
+                 body);
+    }
+
     // A moving marker across a rule must survive a scrollbar retry.
     if (step == 100) {
         for (auto* image : { &tallFirst, &tallNext }) {

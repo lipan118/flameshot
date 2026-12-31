@@ -120,10 +120,11 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
     if (start >= end) {
         return false;
     }
-    const auto thumb = line(a, start)[x];
+    // Require visible track at one end to distinguish an upward-moving
+    // marker from its background. The other end may touch a fixed border.
     const auto track = line(b, start)[x];
-    if ((start > 0 && line(a, start - 1)[x] != track) ||
-        (end + 1 < a.height() && line(b, end + 1)[x] != track)) {
+    if ((start == 0 || line(a, start - 1)[x] != track) &&
+        (end + 1 == a.height() || line(a, end + 1)[x] != track)) {
         return false;
     }
     int shift = 1;
@@ -133,9 +134,14 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
     if (2 * shift >= end - start + 1) {
         return false;
     }
-    for (int y = start; y <= end; ++y) {
-        if (line(a, y)[x] != (y <= end - shift ? thumb : track) ||
-            line(b, y)[x] != (y < start + shift ? track : thumb)) {
+    for (int y = start; y <= end - shift; ++y) {
+        const auto pixel = line(a, y)[x];
+        if (pixel == track || line(b, y + shift)[x] != pixel) {
+            return false;
+        }
+    }
+    for (int y = end - shift + 1; y <= end; ++y) {
+        if (line(a, y)[x] != track) {
             return false;
         }
     }
