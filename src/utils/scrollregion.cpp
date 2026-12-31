@@ -120,9 +120,15 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
     if (start >= end) {
         return false;
     }
-    // Require visible track at one end to distinguish an upward-moving
-    // marker from its background. The other end may touch a fixed border.
+    // A thumb has two distinct ends. If the apparent thumb continues
+    // into the stationary background it may instead be the space between
+    // two positions of a marker moving up. Keep that column in the image.
     const auto track = line(b, start)[x];
+    if ((start > 0 && line(a, start - 1)[x] == line(a, start)[x]) ||
+        (end + 1 < a.height() && line(b, end + 1)[x] == line(b, end)[x])) {
+        return false;
+    }
+    // At least one end must meet a visible track.
     if ((start == 0 || line(a, start - 1)[x] != track) &&
         (end + 1 == a.height() || line(a, end + 1)[x] != track)) {
         return false;

@@ -228,6 +228,28 @@ void TestScrollRegion::terminal()
               150, image == &tallFirst ? 215 : 115, 12, 10, Qt::red);
         }
         QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
+
+        // A nearby same-color rule does not turn the background between
+        // the marker positions into a moving scrollbar thumb.
+        QPainter(&tallFirst).fillRect(150, 114, 12, 1, Qt::red);
+        QPainter(&tallNext).fillRect(150, 114, 12, 1, Qt::red);
+        QCOMPARE(detectScrollRegion(tallFirst, tallNext, { 115, 328 }), body);
+
+        // Check both contacts with fixed toolbars outside the viewport.
+        for (bool atTop : { true, false }) {
+            auto markedFirst = tallFirst;
+            auto markedNext = tallNext;
+            for (auto* image : { &markedFirst, &markedNext }) {
+                QPainter painter(image);
+                painter.fillRect(150, 50, 12, 280, Qt::white);
+                painter.fillRect(150, atTop ? 49 : 330, 12, 1, Qt::red);
+                const int y = atTop ? 150 : 320;
+                painter.fillRect(
+                  150, image == &markedFirst ? y : y - step, 12, 10, Qt::red);
+            }
+            QCOMPARE(detectScrollRegion(markedFirst, markedNext, { 115, 328 }),
+                     body);
+        }
     }
 
     // A thumb moving down next to the stationary sidebar can appear to
