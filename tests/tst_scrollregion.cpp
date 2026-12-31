@@ -252,6 +252,28 @@ void TestScrollRegion::terminal()
         }
     }
 
+    if (step == 100) {
+        // A large scroll can carry the thumb from one image edge to
+        // the other, leaving no adjacent track outside the changed span.
+        auto edgeFirst = view(body, 0);
+        auto edgeNext = view(body, 200);
+        for (auto* image : { &edgeFirst, &edgeNext }) {
+            QPainter painter(image);
+            painter.fillRect(0, 0, 720, 50, Qt::black);
+            painter.fillRect(0, 330, 720, 90, Qt::black);
+            for (int y = body.top(); y <= body.bottom(); ++y) {
+                if (y % 16 < 8) {
+                    painter.fillRect(147, y, 1, 1, Qt::black);
+                    painter.fillRect(578, y, 1, 1, Qt::black);
+                }
+            }
+            painter.fillRect(707, 0, 10, 420, Qt::white);
+            painter.fillRect(
+              707, image == &edgeFirst ? 0 : 175, 10, 245, Qt::gray);
+        }
+        QCOMPARE(detectScrollRegion(edgeFirst, edgeNext, { 115, 328 }), body);
+    }
+
     // A thumb moving down next to the stationary sidebar can appear to
     // move up by its own height when matching the exposed background.
     for (auto* image : { &first, &next }) {

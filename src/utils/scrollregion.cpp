@@ -128,8 +128,10 @@ bool downwardThumb(const QImage& a, const QImage& b, int x)
         (end + 1 < a.height() && line(b, end + 1)[x] == line(b, end)[x])) {
         return false;
     }
-    // At least one end must meet a visible track.
-    if ((start == 0 || line(a, start - 1)[x] != track) &&
+    // Require visible track at an end unless the thumb moved all the
+    // way from one image boundary to the other.
+    if ((start > 0 || end + 1 < a.height()) &&
+        (start == 0 || line(a, start - 1)[x] != track) &&
         (end + 1 == a.height() || line(a, end + 1)[x] != track)) {
         return false;
     }

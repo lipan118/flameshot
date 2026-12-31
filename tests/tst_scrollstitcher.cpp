@@ -136,6 +136,21 @@ void TestScrollStitcher::rejectsAmbiguousContent()
     QCOMPARE(periodic.append(changed, true), Result::NoMatch);
     QCOMPARE(periodic.image(), first);
 
+    // A caret moving eight pixels can create an exact but wrong join.
+    // Its pixels span all thirds of the true 40-row overlap.
+    auto oldCaret = first;
+    auto newCaret = pattern.copy(0, 80, 320, 120);
+    for (int y = 10; y < 30; ++y) {
+        for (int x = 64; x < 67; ++x) {
+            oldCaret.setPixel(x, y + 8, qRgb(255, 255, 255));
+            newCaret.setPixel(x, y, qRgb(255, 255, 255));
+        }
+    }
+    ScrollStitcher caret;
+    QCOMPARE(caret.append(oldCaret), Result::Appended);
+    QCOMPARE(caret.append(newCaret, true), Result::NoMatch);
+    QCOMPARE(caret.image(), oldCaret);
+
     // A heading hides eight rows of a 256-row viewport. The true offset
     // of 190 still competes with 10, even though 190 exceeds 3/4 of 248.
     QImage repeated(320, 446, QImage::Format_ARGB32);

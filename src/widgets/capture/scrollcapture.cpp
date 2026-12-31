@@ -746,6 +746,7 @@ int runScrollCapture(QSharedMemory& lock)
         QObject::connect(
           &session, &QDialog::finished, &loop, &QEventLoop::quit);
         if (!session.start()) {
+            lock.detach();
             QMessageBox::warning(
               nullptr,
               "Flameshot",
@@ -754,6 +755,9 @@ int runScrollCapture(QSharedMemory& lock)
         }
         session.show();
         loop.exec();
+        // finished() has closed the control socket and released the input
+        // grabs. A partial-result prompt must not block the next capture.
+        lock.detach();
         const bool finished = session.result() == QDialog::Accepted;
         if (!session.error().isEmpty()) {
             if (!session.hasCapture()) {
@@ -776,8 +780,6 @@ int runScrollCapture(QSharedMemory& lock)
     if (image.isNull()) {
         return E_GENERAL;
     }
-    // The editor and any X11 clipboard it owns must not block a new grab.
-    lock.detach();
     CaptureRequest request(CaptureRequest::GRAPHICAL_MODE);
 
     QStackedWidget window;
