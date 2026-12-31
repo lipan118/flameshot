@@ -495,7 +495,8 @@ int main(int argc, char* argv[])
     } else if (parser.isSet(scrollArgument)) {
         reinitializeAsQApplication(argc, argv, translator, qtTranslator);
         std::unique_ptr<QSharedMemory> lock(guiMutexLock());
-        const int result = lock ? runScrollCapture() : finishScrollCapture();
+        const int result =
+          lock ? runScrollCapture(*lock) : finishScrollCapture();
         delete qApp;
         return result;
 #endif

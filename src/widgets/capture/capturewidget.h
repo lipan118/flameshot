@@ -155,6 +155,7 @@ private:
     void initSelection();
     void initShortcuts();
     void initButtons();
+    bool largeEditorImage() const;
     void initHelpMessage();
     void initQuitPrompt();
     void updateSizeIndicator();

@@ -2,6 +2,7 @@
 
 #include "utils/scrollregion.h"
 
+#include <QPainter>
 #include <QTest>
 
 namespace {
@@ -32,10 +33,53 @@ class TestScrollRegion : public QObject
     Q_OBJECT
 
 private slots:
+    void splitWindow();
+    void scrollbar();
     void document();
     void terminal();
     void noScroll();
 };
+
+void TestScrollRegion::splitWindow()
+{
+    QImage window(1200, 800, QImage::Format_RGB32);
+    window.fill(Qt::black);
+    QPainter painter(&window);
+    // Text highlights, short rules and window decorations aren't dividers.
+    painter.fillRect(0, 250, 1200, 24, Qt::darkGray);
+    painter.fillRect(420, 350, 350, 2, Qt::gray);
+    painter.fillRect(0, 30, 1200, 2, Qt::gray);
+    painter.end();
+    QCOMPARE(detectScrollPanes(window, 100), QList<QRect>{ window.rect() });
+
+    painter.begin(&window);
+    painter.fillRect(0, 0, 200, 800, Qt::darkGray);
+    painter.fillRect(200, 33, 1, 760, Qt::lightGray);
+    painter.fillRect(800, 33, 5, 760, Qt::gray);
+    painter.fillRect(805, 380, 395, 5, Qt::gray);
+    painter.end();
+    const QList<QRect> panes{ QRect(0, 0, 200, 800),
+                              QRect(201, 0, 599, 800),
+                              QRect(805, 0, 395, 380),
+                              QRect(805, 385, 395, 415) };
+    QCOMPARE(detectScrollPanes(window, 100), panes);
+}
+
+void TestScrollRegion::scrollbar()
+{
+    const QRect body(0, 65, 720, 355);
+    auto first = view(body, 0);
+    auto next = view(body, 45);
+    for (auto* image : { &first, &next }) {
+        QPainter painter(image);
+        painter.fillRect(0, 0, 720, 65, Qt::darkGray);
+        painter.fillRect(707, image == &first ? 65 : 83, 10, 110, Qt::gray);
+    }
+    const auto region = detectScrollRegion(first, next, { 240, 180 });
+    QCOMPARE(region.top(), body.top());
+    QCOMPARE(region.bottom(), body.bottom());
+    QVERIFY(region.contains(QRect(20, 65, 108, 355)));
+}
 
 void TestScrollRegion::document()
 {

@@ -7,13 +7,12 @@
 
 namespace {
 
-// Keep within signed 16-bit raster coordinates. Bound the ARGB32 result
-// to 48 MiB, leaving headroom for PNG encoding and the D-Bus byte array
-// used by the clipboard daemon.
+// Keep within signed 16-bit raster coordinates and cap ARGB32 storage
+// at 192 MiB. Large captures stay in the editor process on X11.
 bool exceedsLimit(int width, int height)
 {
     return width > 32767 || height > 32767 ||
-           qint64(width) * height > 12 * 1024 * 1024;
+           qint64(width) * height > 48 * 1024 * 1024;
 }
 
 // Ignore narrow side gutters (e.g. a scrollbar) for matching only.

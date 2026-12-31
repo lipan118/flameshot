@@ -202,7 +202,7 @@ void TestScrollStitcher::stickyHeadingAppears()
 void TestScrollStitcher::respectsSizeLimit()
 {
     ScrollStitcher stitcher;
-    const QImage oversized(2048, 6145, QImage::Format_ARGB32);
+    const QImage oversized(2048, 24577, QImage::Format_ARGB32);
     QCOMPARE(stitcher.append(oversized), Result::LimitReached);
     const QImage source = page(32768, 32);
     QCOMPARE(stitcher.append(source), Result::LimitReached);

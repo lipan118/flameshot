@@ -2,5 +2,7 @@
 
 #pragma once
 
-int runScrollCapture();
+class QSharedMemory;
+
+int runScrollCapture(QSharedMemory& lock);
 int finishScrollCapture();

@@ -48,7 +48,73 @@ int displacement(const QImage& a, const QImage& b, QPoint hint)
     return int(best - votes.cbegin());
 }
 
+// A divider has two contrasting edges and an almost continuous solid
+// interior. Sample across its length so text, gutters and wide blocks of
+// highlighted text don't normally divide the window.
+QList<QRect> split(const QImage& image, QRect area, int minimum, bool columns)
+{
+    const int length = columns ? area.width() : area.height();
+    const int span = columns ? area.height() : area.width();
+    const auto pixel = [&](int i, int j) {
+        return columns ? line(image, area.y() + j)[area.x() + i]
+                       : line(image, area.y() + i)[area.x() + j];
+    };
+    const auto section = [&](int start, int end) {
+        return columns ? QRect(area.x() + start, area.y(), end - start, span)
+                       : QRect(area.x(), area.y() + start, span, end - start);
+    };
+    QList<QRect> parts;
+    int start = 0;
+    for (int i = minimum; i < length - minimum; ++i) {
+        // Pick the middle sample, away from window decorations.
+        const QRgb color = pixel(i, span / 2);
+        const auto contrasts = [color](QRgb other) {
+            return qAbs(qGray(color) - qGray(other)) > 8;
+        };
+        if (!contrasts(pixel(i - 1, span / 2))) {
+            continue;
+        }
+        int end = i + 1;
+        while (end < length && end - i <= 8 && pixel(end, span / 2) == color) {
+            ++end;
+        }
+        if (end - i > 8 || end > length - minimum ||
+            !contrasts(pixel(end, span / 2))) {
+            continue;
+        }
+        int votes = 0;
+        for (int k = 0; k < 64; ++k) {
+            const int j = k * span / 64;
+            if (pixel(i, j) == color && pixel(end - 1, j) == color &&
+                contrasts(pixel(i - 1, j)) && contrasts(pixel(end, j))) {
+                ++votes;
+            }
+        }
+        if (votes >= 52) {
+            parts.append(section(start, i));
+            start = end;
+            i = start + minimum - 1;
+        }
+    }
+    parts.append(section(start, length));
+    return parts;
+}
+
 } // namespace
+
+QList<QRect> detectScrollPanes(const QImage& window, int minimumExtent)
+{
+    const auto image = window.convertToFormat(QImage::Format_ARGB32);
+    if (image.isNull() || minimumExtent < 1) {
+        return {};
+    }
+    QList<QRect> panes;
+    const auto columns = split(image, image.rect(), minimumExtent, true);
+    for (const auto& column : columns) {
+        panes.append(split(image, column, minimumExtent, false));
+    }
+    return panes;
+}
 
 QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
 {
@@ -69,6 +135,10 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     // This excludes stationary controls and most uniform background pixels.
     const int w = a.width();
     const int h = a.height();
+    // Exclude scrollbar motion from both the evidence and the overlap
+    // check, using the same gutters as ScrollStitcher. Keep the margins
+    // in the output unless a stationary boundary separates them.
+    const int gutter = w / 32;
     QVector<int> columns(w);
     int top = h;
     int bottom = -1;
@@ -78,7 +148,7 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         const auto* old = line(a, y);
         const auto* now = line(b, y + dy);
         int count = 0;
-        for (int x = 0; x < w; ++x) {
+        for (int x = gutter; x < w - gutter; ++x) {
             if (from[x] == to[x] && old[x] != to[x] && now[x] != from[x]) {
                 ++columns[x];
                 ++count;
@@ -125,10 +195,12 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     }
 
     // Recover leading/trailing whitespace, without crossing fixed toolbars.
+    const int begin = std::max(left, gutter);
+    const int end = std::min(right + 1, w - gutter);
     auto matches = [&](int y) {
-        return std::memcmp(line(a, y + dy) + left,
-                           line(b, y) + left,
-                           (right - left + 1) * sizeof(QRgb)) == 0;
+        return std::memcmp(line(a, y + dy) + begin,
+                           line(b, y) + begin,
+                           (end - begin) * sizeof(QRgb)) == 0;
     };
     while (top > 0 && matches(top - 1)) {
         --top;

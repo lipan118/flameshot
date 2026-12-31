@@ -31,6 +31,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QMessageBox>
@@ -339,8 +340,28 @@ CaptureWidget::~CaptureWidget()
         }
         QRect geometry(m_context.selection);
         geometry.setTopLeft(geometry.topLeft() + m_context.widgetOffset);
+        const auto capture = pixmap();
+#if defined(HAVE_X11_SCROLL_CAPTURE)
+        if (largeEditorImage() &&
+            (m_context.request.tasks() & CaptureRequest::COPY)) {
+            // X11 clipboard data is requested lazily. Serve it directly
+            // until another application takes ownership.
+            m_context.request.removeTask(CaptureRequest::COPY);
+            saveToClipboard(capture);
+            auto* clipboard = QApplication::clipboard();
+            if (clipboard->ownsClipboard()) {
+                qApp->setQuitOnLastWindowClosed(false);
+                connect(
+                  clipboard, &QClipboard::dataChanged, qApp, [clipboard]() {
+                      if (!clipboard->ownsClipboard()) {
+                          qApp->quit();
+                      }
+                  });
+            }
+        }
+#endif
         Flameshot::instance()->exportCapture(
-          pixmap(), geometry, m_context.request);
+          capture, geometry, m_context.request);
     } else if (!m_discardSilently) {
         emit Flameshot::instance() -> captureFailed();
     }
@@ -444,6 +465,15 @@ void CaptureWidget::enterEvent(QEnterEvent* event)
     QWidget::enterEvent(event);
 }
 
+bool CaptureWidget::largeEditorImage() const
+{
+    // Keep daemon transfers below the D-Bus byte array limit even for
+    // poorly compressible images. 12M pixels take 48 MiB as ARGB32.
+    return !m_context.fullscreen && qint64(m_context.screenshot.width()) *
+                                        m_context.screenshot.height() >
+                                      12 * 1024 * 1024;
+}
+
 void CaptureWidget::initButtons()
 {
     auto allButtonTypes = CaptureToolButton::getIterableButtonTypes();
@@ -463,6 +493,11 @@ void CaptureWidget::initButtons()
             buttonList->removeOne(CaptureTool::TYPE_OPEN_APP);
             buttonList->removeOne(CaptureTool::TYPE_PIN);
         }
+    }
+    // A pin requires sending the whole selection through the daemon.
+    if (largeEditorImage()) {
+        allButtonTypes.removeOne(CaptureTool::TYPE_PIN);
+        visibleButtonTypes.removeOne(CaptureTool::TYPE_PIN);
     }
     QVector<CaptureToolButton*> vectorButtons;
 

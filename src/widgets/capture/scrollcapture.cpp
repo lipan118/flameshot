@@ -3,6 +3,7 @@
 #include "scrollcapture.h"
 #include "capturewidget.h"
 #include "core/flameshot.h"
+#include "utils/dprscaling.h"
 #include "utils/scrollregion.h"
 #include "utils/scrollstitcher.h"
 
@@ -20,6 +21,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSharedMemory>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
@@ -30,6 +32,7 @@
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
 #include <xcb/xcb.h>
+#undef KeyPress
 
 namespace {
 
@@ -111,6 +114,18 @@ public:
     bool hasImage() const { return !m_desktop.isNull(); }
 
 private:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::KeyPress &&
+            static_cast<QKeyEvent*>(event)->key() == Qt::Key_Tab &&
+            !(QApplication::mouseButtons() & Qt::LeftButton)) {
+            m_whole = !m_whole;
+            highlight(mapFromGlobal(QCursor::pos()));
+            return true;
+        }
+        return QDialog::event(event);
+    }
+
     void highlight(QPoint pos)
     {
         m_region = {};
@@ -119,6 +134,27 @@ private:
             if (candidate.bounds.contains(pos)) {
                 m_region = candidate.bounds;
                 m_target = candidate.window;
+                if (!m_whole) {
+                    if (m_cachedWindow != m_target) {
+                        m_cachedWindow = m_target;
+                        const auto scale = m_desktop.devicePixelRatio();
+                        const auto bounds =
+                          DprScaling::toDevicePixels(m_region, scale);
+                        const auto panes = detectScrollPanes(
+                          m_desktop.copy(bounds).toImage(), qCeil(100 * scale));
+                        m_panes.clear();
+                        for (const auto& pane : panes) {
+                            m_panes.append(DprScaling::toDevicePixels(
+                              pane.translated(bounds.topLeft()), 1 / scale));
+                        }
+                    }
+                    for (const auto& pane : m_panes) {
+                        if (pane.contains(pos)) {
+                            m_region = pane.intersected(candidate.bounds);
+                            break;
+                        }
+                    }
+                }
                 break;
             }
         }
@@ -161,6 +197,12 @@ private:
               QRect(m_start, event->pos()).normalized().intersected(rect());
         }
         if (m_target && m_region.width() >= 100 && m_region.height() >= 100) {
+            // A drag normally ends right on the border, often over a
+            // scrollbar or outside the last included device pixel.
+            if ((m_start - event->pos()).manhattanLength() >=
+                QApplication::startDragDistance()) {
+                QCursor::setPos(mapToGlobal(m_region.center()));
+            }
             accept();
         } else {
             m_region = {};
@@ -182,8 +224,9 @@ private:
         }
         const QString text =
           m_retry ? tr("Choose a window or drag an area of at least 100 × 100.")
-                  : tr("Click scrolling content to capture its window · Drag "
-                       "for a region · Esc cancels");
+          : m_whole
+            ? tr("Click window · Tab for panes · Drag for region · Esc cancels")
+            : tr("Click pane · Tab for window · Drag for region · Esc cancels");
         QRect box =
           p.fontMetrics().boundingRect(text).adjusted(-18, -12, 18, 12);
         box.moveCenter(QPoint(rect().center().x(), 38));
@@ -200,6 +243,9 @@ private:
     QPixmap m_desktop;
     QList<CaptureTarget> m_windows;
     Window m_target = 0;
+    Window m_cachedWindow = 0;
+    QList<QRect> m_panes;
+    bool m_whole = false;
     QPoint m_start;
     QRect m_region;
     bool m_retry = false;
@@ -484,14 +530,28 @@ private:
                       m_region.topLeft()) *
                      frame.devicePixelRatio();
         }
+        const bool hadFrame = hasCapture();
         switch (append(frame.toImage())) {
             case ScrollStitcher::Result::Unchanged:
-                // Give slow applications a second chance to repaint.
-                if (!m_finishing && m_pendingWheel) {
+                if (m_finishing) {
+                    accept();
+                    return;
+                }
+                // A wheel event can be consumed by focus or a slow widget.
+                // Retry through the normal pointer and focus guards, leaving
+                // progressively more time to paint between attempts.
+                if (m_pendingWheel || ++m_unchanged == 2 || m_unchanged == 5) {
                     break;
                 }
-                if (m_finishing || ++m_unchanged >= 3) {
-                    accept();
+                if (m_unchanged >= 8) {
+                    if (m_scrolled) {
+                        accept();
+                    } else {
+                        stop(tr("No scrolling detected. Start above the bottom "
+                                "and click inside the scrolling content."));
+                    }
+                } else {
+                    m_status->setText(tr("Checking for more content…"));
                 }
                 return;
             case ScrollStitcher::Result::NoMatch:
@@ -509,6 +569,7 @@ private:
                 stop(tr("The capture reached its image size limit."));
                 return;
             case ScrollStitcher::Result::Appended:
+                m_scrolled = hadFrame;
                 m_unchanged = 0;
                 m_misses = 0;
                 m_status->setText(
@@ -570,6 +631,7 @@ private:
     int m_unchanged = 0;
     int m_misses = 0;
     bool m_pendingWheel = false;
+    bool m_scrolled = false;
     QPoint m_hint;
     QRect m_body;
     QString m_error;
@@ -584,7 +646,7 @@ int finishScrollCapture()
     return socket.waitForConnected(250) ? E_OK : E_ABORTED;
 }
 
-int runScrollCapture()
+int runScrollCapture(QSharedMemory& lock)
 {
     using Ptr = std::unique_ptr<Display, decltype(&XCloseDisplay)>;
     Ptr display(QGuiApplication::platformName() == "xcb" ? XOpenDisplay(nullptr)
@@ -654,6 +716,8 @@ int runScrollCapture()
     if (image.isNull()) {
         return E_GENERAL;
     }
+    // The editor and any X11 clipboard it owns must not block a new grab.
+    lock.detach();
     CaptureRequest request(CaptureRequest::GRAPHICAL_MODE);
 
     QScrollArea area;
