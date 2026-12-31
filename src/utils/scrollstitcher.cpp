@@ -42,7 +42,10 @@ QHash<size_t, int> uniqueRows(const QImage& image,
     return rows;
 }
 
-int scrollOffset(const QImage& previous, const QImage& frame, int minVotes = 3)
+int scrollOffset(const QImage& previous,
+                 const QImage& frame,
+                 int viewportHeight,
+                 int minVotes = 3)
 {
     if (previous == frame) {
         return 0;
@@ -104,7 +107,9 @@ int scrollOffset(const QImage& previous, const QImage& frame, int minVotes = 3)
     }
     // Repeated rows cast no votes. Reject a second plausible overlap using
     // exactly the same tolerance, even if a caret changed one of its pixels.
-    for (int dy = 0; dy <= 3 * frame.height() / 4; ++dy) {
+    // A cropped retry may accept only offsets with sufficient overlap in
+    // the crop, but must still rule out every offset in the original view.
+    for (int dy = 0; dy <= 3 * viewportHeight / 4; ++dy) {
         if (dy != offset && matches(dy)) {
             return -2; // Ambiguous even before excluding a possible heading.
         }
@@ -131,8 +136,9 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         return Result::LimitReached;
     }
 
-    int added = m_previous.isNull() ? current.height()
-                                    : scrollOffset(m_previous, current);
+    int added = m_previous.isNull()
+                  ? current.height()
+                  : scrollOffset(m_previous, current, current.height());
     if (added == -1 && allowHeader && current.height() >= 128) {
         // A sticky heading can appear after the moving pane was detected.
         // Only the top of the overlap is affected. Require stronger evidence
@@ -143,7 +149,7 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         const auto oldBody = m_previous.copy(body);
         const auto newBody = current.copy(body);
         if (!oldBody.isNull() && !newBody.isNull()) {
-            added = scrollOffset(oldBody, newBody, 12);
+            added = scrollOffset(oldBody, newBody, current.height(), 12);
         }
     }
     if (added < 0) {

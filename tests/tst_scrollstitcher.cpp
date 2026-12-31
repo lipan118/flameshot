@@ -108,6 +108,37 @@ void TestScrollStitcher::rejectsAmbiguousContent()
     QCOMPARE(periodic.append(changed, true), Result::NoMatch);
     QCOMPARE(periodic.image(), first);
 
+    // A heading hides eight rows of a 256-row viewport. The true offset
+    // of 190 still competes with 10, even though 190 exceeds 3/4 of 248.
+    QImage repeated(320, 446, QImage::Format_ARGB32);
+    for (int y = 0; y < repeated.height(); ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(repeated.scanLine(y)),
+                    repeated.width(),
+                    qRgb(y % 180, 0, 0));
+    }
+    auto sticky = repeated.copy(0, 190, 320, 256);
+    for (int y = 0; y < 8; ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(sticky.scanLine(y)),
+                    sticky.width(),
+                    qRgb(32, 64, 128));
+    }
+    ScrollStitcher heading;
+    QCOMPARE(heading.append(repeated.copy(0, 0, 320, 256)), Result::Appended);
+    QCOMPARE(heading.append(sticky, true), Result::NoMatch);
+    QCOMPARE(heading.height(), 256);
+
+    // Exercise the inclusive upper bound on the smallest supported retry.
+    QImage limit(320, 224, QImage::Format_ARGB32);
+    for (int y = 0; y < limit.height(); ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(limit.scanLine(y)),
+                    limit.width(),
+                    y == 16 ? qRgb(255, 255, 255) : qRgb(y % 80, 0, 0));
+    }
+    ScrollStitcher edge;
+    QCOMPARE(edge.append(limit.copy(0, 0, 320, 128)), Result::Appended);
+    QCOMPARE(edge.append(limit.copy(0, 96, 320, 128), true), Result::NoMatch);
+    QCOMPARE(edge.height(), 128);
+
     // Two otherwise convincing offsets in a sparse image. Both would pass
     // the changed-pixel budget, so neither should be picked arbitrarily.
     ScrollStitcher conflicting;
