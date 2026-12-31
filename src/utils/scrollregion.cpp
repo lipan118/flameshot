@@ -139,11 +139,45 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     // This excludes stationary controls and most uniform background pixels.
     const int w = a.width();
     const int h = a.height();
-    // Ignore scrollbars when estimating the vertical extent and checking
-    // the overlap. Still track motion across the entire width so text
-    // near an edge cannot be mistaken for a stationary sidebar.
-    const int gutter = w / 32;
+    // A scrollbar moving down can expose background that looks like
+    // upward motion. Check its other edge too: the exposed pixels agree
+    // with the document shift but the newly covered ones contradict it.
     QVector<int> columns(w);
+    QVector<int> conflicts(w);
+    for (int y = 0; y < h - dy; ++y) {
+        const auto* from = line(a, y + dy);
+        const auto* to = line(b, y);
+        const auto* old = line(a, y);
+        const auto* now = line(b, y + dy);
+        for (int x = 0; x < w; ++x) {
+            if (from[x] == to[x]) {
+                if (old[x] != to[x] && now[x] != from[x]) {
+                    ++columns[x];
+                }
+            } else if (old[x] != to[x] || now[x] != from[x]) {
+                ++conflicts[x];
+            }
+        }
+    }
+    const int gutter = w / 32;
+    int left = w;
+    int right = -1;
+    for (int x = 0; x < w; ++x) {
+        if (columns[x] <= conflicts[x]) {
+            columns[x] = 0;
+        }
+        if (columns[x] >= 3) {
+            left = std::min(left, x);
+            right = x;
+        }
+    }
+    // Require a usable overlap away from the gutters, but retain all
+    // supported columns, including line numbers across a fixed rule.
+    const int firstColumn = std::max(left, gutter);
+    const int lastColumn = std::min(right, w - 1 - gutter);
+    if (lastColumn - firstColumn < 16) {
+        return {};
+    }
     int top = h;
     int bottom = -1;
     for (int y = 0; y < h - dy; ++y) {
@@ -152,30 +186,16 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         const auto* old = line(a, y);
         const auto* now = line(b, y + dy);
         int count = 0;
-        for (int x = 0; x < w; ++x) {
-            if (from[x] == to[x] && old[x] != to[x] && now[x] != from[x]) {
-                ++columns[x];
-                if (x >= gutter && x < w - gutter) {
-                    ++count;
-                }
+        for (int x = firstColumn; x <= lastColumn; ++x) {
+            if (columns[x] && from[x] == to[x] && old[x] != to[x] &&
+                now[x] != from[x] && ++count == 3) {
+                top = std::min(top, y);
+                bottom = y + dy;
+                break;
             }
         }
-        if (count >= 3) {
-            top = std::min(top, y);
-            bottom = y + dy;
-        }
     }
-    // Start inside the gutters: an isolated scrollbar beyond a fixed
-    // sidebar must not extend the body across that sidebar.
-    int left = gutter;
-    int right = w - 1 - gutter;
-    while (left <= right && columns[left] < 3) {
-        ++left;
-    }
-    while (right >= left && columns[right] < 3) {
-        --right;
-    }
-    if (right - left < 16 || bottom - top - dy < 8) {
+    if (bottom - top - dy < 8) {
         return {};
     }
 
@@ -195,24 +215,10 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         }
         return false;
     };
-    // Once the body reaches a gutter, retain any moving edge text
-    // there, even if a thin rule separates it from the main text.
-    int marginLeft = gutter;
-    int marginRight = w - 1 - gutter;
-    for (int x = 0; x < gutter; ++x) {
-        if (columns[x] >= 3) {
-            marginLeft = std::min(marginLeft, x);
-        }
-        if (columns[w - 1 - x] >= 3) {
-            marginRight = std::max(marginRight, w - 1 - x);
-        }
-    }
-    while (left > 0 && ((left <= gutter && left > marginLeft) ||
-                        !fixedColumn(left - 1, left))) {
+    while (left > 0 && !fixedColumn(left - 1, left)) {
         --left;
     }
-    while (right + 1 < w && ((right >= w - 1 - gutter && right < marginRight) ||
-                             !fixedColumn(right + 1, right))) {
+    while (right + 1 < w && !fixedColumn(right + 1, right)) {
         ++right;
     }
 

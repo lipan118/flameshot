@@ -37,6 +37,7 @@ private slots:
     void splitWindow();
     void scrollbar();
     void edgeContent();
+    void numberedDocument();
     void gutterOnly();
     void document();
     void terminal();
@@ -114,6 +115,22 @@ void TestScrollRegion::edgeContent()
     QCOMPARE(detectScrollRegion(first, next, { 90, 180 }), body);
 }
 
+void TestScrollRegion::numberedDocument()
+{
+    const QRect body(0, 65, 720, 355);
+    auto first = view(body.adjusted(10, 0, 0, 0), 0);
+    auto next = view(body.adjusted(10, 0, 0, 0), 45);
+    for (auto* image : { &first, &next }) {
+        QPainter(image).fillRect(0, 0, 720, 65, Qt::darkGray);
+        for (int y = body.top(); y <= body.bottom(); ++y) {
+            const int row = y + (image == &first ? 0 : 45);
+            image->setPixel(4, y, qRgb(row % 256, 0, 0));
+            image->setPixel(22, y, qRgb(30, 30, 30));
+        }
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 90, 180 }), body);
+}
+
 void TestScrollRegion::scrollbar()
 {
     const QRect body(0, 65, 720, 355);
@@ -171,6 +188,11 @@ void TestScrollRegion::terminal()
     for (auto* image : { &first, &next }) {
         QPainter painter(image);
         painter.fillRect(707, image == &first ? 65 : 74, 10, 50, Qt::gray);
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
+    for (auto* image : { &first, &next }) {
+        QPainter painter(image);
+        painter.fillRect(697, image == &first ? 65 : 74, 20, 50, Qt::gray);
     }
     QCOMPARE(detectScrollRegion(first, next, { 115, 328 }), body);
 }
