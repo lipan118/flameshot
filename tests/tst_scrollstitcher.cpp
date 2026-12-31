@@ -103,6 +103,9 @@ void TestScrollStitcher::rejectsAmbiguousContent()
     const auto first = pattern.copy(0, 0, 320, 120);
     QCOMPARE(periodic.append(first), Result::Appended);
     QCOMPARE(periodic.append(pattern.copy(0, 80, 320, 120)), Result::NoMatch);
+    auto changed = pattern.copy(0, 80, 320, 120);
+    changed.setPixel(64, 0, qRgb(255, 255, 255));
+    QCOMPARE(periodic.append(changed, true), Result::NoMatch);
     QCOMPARE(periodic.image(), first);
 
     // Two otherwise convincing offsets in a sparse image. Both would pass

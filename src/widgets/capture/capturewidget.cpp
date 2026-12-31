@@ -1545,10 +1545,7 @@ void CaptureWidget::initSelection()
     connect(m_selection, &SelectionWidget::geometryChanged, this, [this]() {
         QRect constrainedToCaptureArea =
           m_selection->geometry().intersected(rect());
-        m_context.selection =
-          !m_context.fullscreen && constrainedToCaptureArea == rect()
-            ? m_context.screenshot.rect()
-            : extendedRect(constrainedToCaptureArea);
+        m_context.selection = extendedRect(constrainedToCaptureArea);
 
         m_buttonHandler->hide();
         updateCursor();
@@ -2292,8 +2289,19 @@ QRect CaptureWidget::extendedSelection() const
 
 QRect CaptureWidget::extendedRect(const QRect& r) const
 {
-    return DprScaling::toDevicePixels(r,
-                                      m_context.screenshot.devicePixelRatio());
+    auto pixels =
+      DprScaling::toDevicePixels(r, m_context.screenshot.devicePixelRatio());
+    // The logical size can round down on a fractional-scale display.
+    // Preserve each edge independently when cropping a long image.
+    if (!m_context.fullscreen && !r.isEmpty()) {
+        if (r.right() == rect().right()) {
+            pixels.setRight(m_context.screenshot.rect().right());
+        }
+        if (r.bottom() == rect().bottom()) {
+            pixels.setBottom(m_context.screenshot.rect().bottom());
+        }
+    }
+    return pixels;
 }
 
 QRect CaptureWidget::paddedUpdateRect(const QRect& r) const

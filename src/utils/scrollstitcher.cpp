@@ -25,12 +25,17 @@ const QRgb* row(const QImage& image, int y)
 
 QHash<size_t, int> uniqueRows(const QImage& image,
                               int width,
-                              QVector<size_t>& hashes)
+                              QVector<int>& brightness)
 {
     QHash<size_t, int> rows;
     for (int y = 0; y < image.height(); ++y) {
-        hashes.append(qHashBits(row(image, y), width * sizeof(QRgb)));
-        auto& position = rows[hashes.last()];
+        const auto* pixels = row(image, y);
+        int sum = 0;
+        for (int x = 0; x < width; ++x) {
+            sum += qGray(pixels[x]);
+        }
+        brightness.append(sum);
+        auto& position = rows[qHashBits(pixels, width * sizeof(QRgb))];
         // Store one-based positions so zero means unseen and -1 repeated.
         position = position == 0 ? y + 1 : -1;
     }
@@ -44,9 +49,9 @@ int scrollOffset(const QImage& previous, const QImage& frame, int minVotes = 3)
     }
 
     const int width = frame.width() - 2 * (frame.width() / 32);
-    QVector<size_t> prevHashes, nextHashes;
-    const auto before = uniqueRows(previous, width, prevHashes);
-    const auto after = uniqueRows(frame, width, nextHashes);
+    QVector<int> prevBrightness, nextBrightness;
+    const auto before = uniqueRows(previous, width, prevBrightness);
+    const auto after = uniqueRows(frame, width, nextBrightness);
 
     // A blank row or repeated line of text can match at many offsets.
     // Require three independent rows to agree on a single displacement,
@@ -67,31 +72,41 @@ int scrollOffset(const QImage& previous, const QImage& frame, int minVotes = 3)
         return -1;
     }
 
-    // A periodic pattern can have a second exact overlap made exclusively
-    // of repeated rows. Those rows cast no votes above. Reject such a join.
-    for (int dy = 0; dy <= 3 * frame.height() / 4; ++dy) {
-        if (dy != offset &&
-            std::memcmp(prevHashes.constData() + dy,
-                        nextHashes.constData(),
-                        (frame.height() - dy) * sizeof(size_t)) == 0) {
-            return -1;
-        }
-    }
-
-    // Verify the actual overlap, allowing up to 0.5% of its pixels to
-    // change (e.g. a blinking caret). A hash match alone is insufficient.
-    const int overlap = frame.height() - offset;
-    int budget = width * overlap / 200;
-    for (int y = 0; y < overlap; ++y) {
-        const auto* first = row(previous, y + offset);
-        const auto* second = row(frame, y);
-        if (std::memcmp(first, second, width * sizeof(QRgb)) == 0) {
-            continue;
-        }
-        for (int x = 0; x < width; ++x) {
-            if (first[x] != second[x] && --budget < 0) {
-                return -1;
+    const auto matches = [&](int dy) {
+        const int overlap = frame.height() - dy;
+        int budget = width * overlap / 200;
+        // Each changed pixel alters the row brightness sum by at most 255.
+        // This lower bound cheaply eliminates most alternative offsets.
+        int remaining = budget;
+        for (int y = 0; y < overlap; ++y) {
+            const int delta = qAbs(prevBrightness[y + dy] - nextBrightness[y]);
+            remaining -= (delta + 254) / 255;
+            if (remaining < 0) {
+                return false;
             }
+        }
+        for (int y = 0; y < overlap; ++y) {
+            const auto* first = row(previous, y + dy);
+            const auto* second = row(frame, y);
+            if (std::memcmp(first, second, width * sizeof(QRgb)) == 0) {
+                continue;
+            }
+            for (int x = 0; x < width; ++x) {
+                if (first[x] != second[x] && --budget < 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    if (!matches(offset)) {
+        return -1;
+    }
+    // Repeated rows cast no votes. Reject a second plausible overlap using
+    // exactly the same tolerance, even if a caret changed one of its pixels.
+    for (int dy = 0; dy <= 3 * frame.height() / 4; ++dy) {
+        if (dy != offset && matches(dy)) {
+            return -2; // Ambiguous even before excluding a possible heading.
         }
     }
     return offset;
@@ -118,7 +133,7 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
 
     int added = m_previous.isNull() ? current.height()
                                     : scrollOffset(m_previous, current);
-    if (added < 0 && allowHeader && current.height() >= 128) {
+    if (added == -1 && allowHeader && current.height() >= 128) {
         // A sticky heading can appear after the moving pane was detected.
         // Only the top of the overlap is affected. Require stronger evidence
         // from the rest and keep the original pixels, including the first

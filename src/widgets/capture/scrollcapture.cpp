@@ -417,13 +417,16 @@ private:
                            &wy,
                            &mask) ||
             !child ||
-            !m_region.contains(QCursor::pos() -
-                               m_screen->geometry().topLeft()) ||
             (mask & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask |
                      Button1Mask | Button2Mask | Button3Mask))) {
             return 0;
         }
-        return child;
+        const auto scale = m_screen->devicePixelRatio();
+        const auto pixel = QPoint(x, y) - m_screen->geometry().topLeft() -
+                           m_region.topLeft() * scale;
+        const QRect allowed =
+          m_body.isEmpty() ? QRect(QPoint(), m_region.size() * scale) : m_body;
+        return allowed.contains(pixel) ? child : 0;
     }
 
     ScrollStitcher::Result append(const QImage& image)
@@ -434,7 +437,7 @@ private:
         }
         const auto result =
           m_stitcher.append(image, m_stitcher.height() > image.height());
-        if (result != Result::NoMatch ||
+        if ((result != Result::NoMatch && result != Result::Unchanged) ||
             m_stitcher.height() != image.height()) {
             return result;
         }
@@ -676,6 +679,8 @@ int runScrollCapture()
                          &CaptureWidget::updateEditorViewport);
     }
     area.show();
+    area.raise();
+    area.activateWindow();
     editor->updateEditorViewport();
     return qApp->exec();
 }
