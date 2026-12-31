@@ -178,13 +178,15 @@ int scrollOffset(const QImage& previous,
 bool stationaryFooter(const QImage& previous,
                       const QImage& current,
                       int dy,
-                      int band)
+                      int band,
+                      bool knownFooter)
 {
     const int width = current.width() - 2 * (current.width() / 32);
     int budget = width * band / 200;
     int fixed = 0;
     int background = 0;
     QVector<bool> bordered(width, false);
+    QVector<bool> fixedRun(width, false);
     for (int y = current.height() - band; y < current.height(); ++y) {
         const int nextY = qMin(y + 1, current.height() - 1);
         const auto* below = row(previous, nextY);
@@ -199,24 +201,34 @@ bool stationaryFooter(const QImage& previous,
             // column changes. A blank area alone provides no evidence.
             if (old[x] != now[x]) {
                 bordered[x] = false;
-            }
-            if (old[x] == aligned[x]) {
+                fixedRun[x] = false;
+                if (old[x] != aligned[x] && --budget < 0) {
+                    return false;
+                }
                 continue;
             }
-            if (old[x] == now[x]) {
+            // Only carry evidence across rows for an already confirmed
+            // footer. A partly obscured separator can mimic a thick edge
+            // in a single pair of frames.
+            if (!knownFooter) {
+                fixedRun[x] = false;
+            }
+            if (old[x] != aligned[x]) {
                 if (old[x] != above[x]) {
                     ++fixed;
-                    // Only anchor an edge that disagrees with the
-                    // scrolling content. Repeated list separators can
-                    // stay at the same position and also align exactly.
-                    if (below[x] == next[x] && below[x] != old[x]) {
-                        bordered[x] = true;
-                    }
+                    fixedRun[x] = true;
                 } else if (!bordered[x]) {
                     ++background;
                 }
-            } else if (--budget < 0) {
-                return false;
+            }
+            // A thick border can align with a scrolling separator on
+            // its last row. Require independent evidence somewhere in
+            // the same unbroken run of stationary, equal-colored pixels.
+            if (below[x] != old[x]) {
+                if (fixedRun[x] && below[x] == next[x]) {
+                    bordered[x] = true;
+                }
+                fixedRun[x] = false;
             }
         }
     }
@@ -277,7 +289,8 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         if (!oldBody.isNull() && !newBody.isNull()) {
             const int dy = scrollOffset(
               oldBody, newBody, current.height(), m_pointerY, pointerY, 12);
-            if (dy > 0 && stationaryFooter(m_previous, current, dy, band)) {
+            if (dy > 0 && stationaryFooter(
+                            m_previous, current, dy, band, footerAt >= 0)) {
                 added = dy;
                 if (footerAt < 0) {
                     footerAt = m_strips.size();

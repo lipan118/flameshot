@@ -45,8 +45,10 @@ private slots:
     void respectsSizeLimit();
     void stickyHeadingAppears();
     void stationaryFooter();
+    void whiteFooter_data();
     void whiteFooter();
     void newObstruction();
+    void repeatedThickSeparator();
     void stalePointer();
     void linkHover_data();
     void linkHover();
@@ -320,15 +322,30 @@ void TestScrollStitcher::stationaryFooter()
     QCOMPARE(changed.image(), first);
 }
 
+void TestScrollStitcher::whiteFooter_data()
+{
+    QTest::addColumn<int>("thickness");
+    QTest::newRow("thin border") << 1;
+    QTest::newRow("thick border over a separator") << 2;
+}
+
 void TestScrollStitcher::whiteFooter()
 {
-    const auto source = page(687);
-    const auto badge = [](QImage& image) {
+    QFETCH(int, thickness);
+    auto source = page(687);
+    if (thickness == 2) {
+        // The last border row alone would match the moving content.
+        std::fill_n(reinterpret_cast<QRgb*>(source.scanLine(511)) + 100,
+                    210,
+                    qRgb(0, 0, 0));
+    }
+    const auto badge = [thickness](QImage& image) {
         const int top = image.height() - 18;
         for (int y = top; y < image.height(); ++y) {
             std::fill_n(reinterpret_cast<QRgb*>(image.scanLine(y)) + 100,
                         210,
-                        y == top ? qRgb(0, 0, 0) : qRgb(255, 255, 255));
+                        y < top + thickness ? qRgb(0, 0, 0)
+                                            : qRgb(255, 255, 255));
         }
     };
     ScrollStitcher stitcher;
@@ -369,6 +386,30 @@ void TestScrollStitcher::newObstruction()
         QCOMPARE(stitcher.append(second, true), Result::NoMatch);
         QCOMPARE(stitcher.image(), first);
     }
+}
+
+void TestScrollStitcher::repeatedThickSeparator()
+{
+    auto source = page(687);
+    for (int y : { 367, 463, 464, 561, 562 }) {
+        std::fill_n(reinterpret_cast<QRgb*>(source.scanLine(y)) + 220,
+                    90,
+                    qRgb(133, 133, 133));
+    }
+    ScrollStitcher stitcher;
+    const auto first = source.copy(0, 0, 320, 480);
+    QCOMPARE(stitcher.append(first), Result::Appended);
+    auto second = source.copy(0, 98, 320, 480);
+    // One row of a repeated separator is obscured, one still aligns.
+    for (int y = 365; y < 382; ++y) {
+        if (y != 366) {
+            std::fill_n(reinterpret_cast<QRgb*>(second.scanLine(y)) + 220,
+                        90,
+                        qRgb(0, 0, 0));
+        }
+    }
+    QCOMPARE(stitcher.append(second, true), Result::NoMatch);
+    QCOMPARE(stitcher.image(), first);
 }
 
 void TestScrollStitcher::stickyHeadingAppears()
