@@ -18,7 +18,9 @@ public:
         LimitReached
     };
 
-    Result append(const QImage& frame, bool allowHeader = false);
+    Result append(const QImage& frame,
+                  bool allowHeader = false,
+                  int pointerY = -1);
     QImage image() const;
     int height() const { return m_height; }
 

@@ -44,6 +44,7 @@ QHash<size_t, int> uniqueRows(const QImage& image,
 int scrollOffset(const QImage& previous,
                  const QImage& frame,
                  int viewportHeight,
+                 int pointerY,
                  int minVotes = 3)
 {
     if (previous == frame) {
@@ -74,12 +75,19 @@ int scrollOffset(const QImage& previous,
         return -1;
     }
 
+    // A link under the pointer can change color in both frames. Only
+    // allow extra differences near those two rows, and only for a motion
+    // strongly supported by independent, pixel-identical scanlines.
+    const bool hover = pointerY >= 0 && pointerY < frame.height() &&
+                       offset > 0 &&
+                       votes.value(offset) >= qMax(32, frame.height() / 8);
     const auto matches = [&](int dy) {
         const int overlap = frame.height() - dy;
         int budget = width * overlap / 200;
         // Each changed pixel alters the row brightness sum by at most 255.
         // This lower bound cheaply eliminates most alternative offsets.
-        int remaining = budget;
+        int hoverBudget = hover ? 2 * budget : 0;
+        int remaining = budget + hoverBudget;
         for (int y = 0; y < overlap; ++y) {
             const int delta = qAbs(prevBrightness[y + dy] - nextBrightness[y]);
             remaining -= (delta + 254) / 255;
@@ -93,8 +101,16 @@ int scrollOffset(const QImage& previous,
             if (std::memcmp(first, second, width * sizeof(QRgb)) == 0) {
                 continue;
             }
+            const bool nearPointer =
+              hover && qMin(qAbs(y - pointerY), qAbs(y + dy - pointerY)) <=
+                         frame.height() / 32;
             for (int x = 0; x < width; ++x) {
-                if (first[x] != second[x] && --budget < 0) {
+                if (first[x] == second[x]) {
+                    continue;
+                }
+                if (nearPointer && hoverBudget > 0) {
+                    --hoverBudget;
+                } else if (--budget < 0) {
                     return false;
                 }
             }
@@ -119,7 +135,8 @@ int scrollOffset(const QImage& previous,
 } // namespace
 
 ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
-                                              bool allowHeader)
+                                              bool allowHeader,
+                                              int pointerY)
 {
     if (frame.isNull() ||
         (!m_previous.isNull() &&
@@ -135,9 +152,10 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         return Result::LimitReached;
     }
 
-    int added = m_previous.isNull()
-                  ? current.height()
-                  : scrollOffset(m_previous, current, current.height());
+    int added =
+      m_previous.isNull()
+        ? current.height()
+        : scrollOffset(m_previous, current, current.height(), pointerY);
     if (added == -1 && allowHeader && current.height() >= 128) {
         // A sticky heading can appear after the moving pane was detected.
         // Only the top of the overlap is affected. Require stronger evidence
@@ -148,7 +166,8 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         const auto oldBody = m_previous.copy(body);
         const auto newBody = current.copy(body);
         if (!oldBody.isNull() && !newBody.isNull()) {
-            added = scrollOffset(oldBody, newBody, current.height(), 12);
+            added = scrollOffset(
+              oldBody, newBody, current.height(), pointerY - body.top(), 12);
         }
     }
     if (added < 0) {

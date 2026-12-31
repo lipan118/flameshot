@@ -66,34 +66,38 @@ QList<QRect> split(const QImage& image, QRect area, int minimum, bool columns)
     QList<QRect> parts;
     int start = 0;
     for (int i = minimum; i < length - minimum; ++i) {
-        // Pick the middle sample, away from window decorations.
-        const QRgb color = pixel(i, span / 2);
-        const auto contrasts = [color](QRgb other) {
-            return qAbs(qGray(color) - qGray(other)) > 8;
-        };
-        if (!contrasts(pixel(i - 1, span / 2))) {
-            continue;
-        }
-        int end = i + 1;
-        while (end < length && end - i <= 8 && pixel(end, span / 2) == color) {
-            ++end;
-        }
-        if (end - i > 8 || end > length - minimum ||
-            !contrasts(pixel(end, span / 2))) {
-            continue;
-        }
-        int votes = 0;
-        for (int k = 0; k < 64; ++k) {
-            const int j = k * span / 64;
-            if (pixel(i, j) == color && pixel(end - 1, j) == color &&
-                contrasts(pixel(i - 1, j)) && contrasts(pixel(end, j))) {
-                ++votes;
+        // An intersecting divider can hide an edge exactly at mid-span.
+        for (int sample : { span / 2, span / 3, 2 * span / 3 }) {
+            const QRgb color = pixel(i, sample);
+            const auto contrasts = [color](QRgb other) {
+                return qAbs(qGray(color) - qGray(other)) > 8;
+            };
+            if (!contrasts(pixel(i - 1, sample))) {
+                continue;
             }
-        }
-        if (votes >= 52) {
-            parts.append(section(start, i));
-            start = end;
-            i = start + minimum - 1;
+            int end = i + 1;
+            while (end < length && end - i <= 8 &&
+                   pixel(end, sample) == color) {
+                ++end;
+            }
+            if (end - i > 8 || end > length - minimum ||
+                !contrasts(pixel(end, sample))) {
+                continue;
+            }
+            int votes = 0;
+            for (int k = 0; k < 64; ++k) {
+                const int j = k * span / 64;
+                if (pixel(i, j) == color && pixel(end - 1, j) == color &&
+                    contrasts(pixel(i - 1, j)) && contrasts(pixel(end, j))) {
+                    ++votes;
+                }
+            }
+            if (votes >= 52) {
+                parts.append(section(start, i));
+                start = end;
+                i = start + minimum - 1;
+                break;
+            }
         }
     }
     parts.append(section(start, length));
@@ -135,9 +139,9 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
     // This excludes stationary controls and most uniform background pixels.
     const int w = a.width();
     const int h = a.height();
-    // Exclude scrollbar motion from both the evidence and the overlap
-    // check, using the same gutters as ScrollStitcher. Keep the margins
-    // in the output unless a stationary boundary separates them.
+    // Ignore scrollbars when estimating the vertical extent and checking
+    // the overlap. Still track motion across the entire width so text
+    // near an edge cannot be mistaken for a stationary sidebar.
     const int gutter = w / 32;
     QVector<int> columns(w);
     int top = h;
@@ -148,10 +152,12 @@ QRect detectScrollRegion(const QImage& first, const QImage& second, QPoint hint)
         const auto* old = line(a, y);
         const auto* now = line(b, y + dy);
         int count = 0;
-        for (int x = gutter; x < w - gutter; ++x) {
+        for (int x = 0; x < w; ++x) {
             if (from[x] == to[x] && old[x] != to[x] && now[x] != from[x]) {
                 ++columns[x];
-                ++count;
+                if (x >= gutter && x < w - gutter) {
+                    ++count;
+                }
             }
         }
         if (count >= 3) {

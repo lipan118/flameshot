@@ -33,15 +33,25 @@ class TestScrollRegion : public QObject
     Q_OBJECT
 
 private slots:
+    void splitWindow_data();
     void splitWindow();
     void scrollbar();
+    void edgeContent();
     void document();
     void terminal();
     void noScroll();
 };
 
+void TestScrollRegion::splitWindow_data()
+{
+    QTest::addColumn<int>("separator");
+    QTest::newRow("offset") << 380;
+    QTest::newRow("crossing at midpoint") << 400;
+}
+
 void TestScrollRegion::splitWindow()
 {
+    QFETCH(int, separator);
     QImage window(1200, 800, QImage::Format_RGB32);
     window.fill(Qt::black);
     QPainter painter(&window);
@@ -56,13 +66,29 @@ void TestScrollRegion::splitWindow()
     painter.fillRect(0, 0, 200, 800, Qt::darkGray);
     painter.fillRect(200, 33, 1, 760, Qt::lightGray);
     painter.fillRect(800, 33, 5, 760, Qt::gray);
-    painter.fillRect(805, 380, 395, 5, Qt::gray);
+    painter.fillRect(805, separator, 395, 5, Qt::gray);
     painter.end();
     const QList<QRect> panes{ QRect(0, 0, 200, 800),
                               QRect(201, 0, 599, 800),
-                              QRect(805, 0, 395, 380),
-                              QRect(805, 385, 395, 415) };
+                              QRect(805, 0, 395, separator),
+                              QRect(805, separator + 5, 395, 795 - separator) };
     QCOMPARE(detectScrollPanes(window, 100), panes);
+}
+
+void TestScrollRegion::edgeContent()
+{
+    const QRect body(0, 0, 720, 420);
+    auto first = view(body, 0);
+    auto next = view(body, 45);
+    for (auto* image : { &first, &next }) {
+        for (int y = 0; y < image->height(); ++y) {
+            // Changing row numbers separated from the text by a rule.
+            const int row = y + (image == &first ? 0 : 45);
+            image->setPixel(4, y, qRgb(row % 256, 0, 0));
+            image->setPixel(16, y, qRgb(30, 30, 30));
+        }
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 90, 180 }), body);
 }
 
 void TestScrollRegion::scrollbar()

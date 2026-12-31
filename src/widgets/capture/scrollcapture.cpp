@@ -479,10 +479,11 @@ private:
     {
         using Result = ScrollStitcher::Result;
         if (!m_body.isEmpty()) {
-            return m_stitcher.append(image.copy(m_body), true);
+            return m_stitcher.append(
+              image.copy(m_body), true, m_hint.y() - m_body.y());
         }
-        const auto result =
-          m_stitcher.append(image, m_stitcher.height() > image.height());
+        const auto result = m_stitcher.append(
+          image, m_stitcher.height() > image.height(), m_hint.y());
         if ((result != Result::NoMatch && result != Result::Unchanged) ||
             m_stitcher.height() != image.height()) {
             return result;
@@ -496,7 +497,8 @@ private:
         }
         ScrollStitcher cropped;
         if (cropped.append(first.copy(body)) == Result::Appended &&
-            cropped.append(image.copy(body), true) == Result::Appended) {
+            cropped.append(image.copy(body), true, m_hint.y() - body.y()) ==
+              Result::Appended) {
             m_stitcher = std::move(cropped);
             m_body = body;
             return Result::Appended;
@@ -530,20 +532,19 @@ private:
                       m_region.topLeft()) *
                      frame.devicePixelRatio();
         }
-        const bool hadFrame = hasCapture();
+        const int previousHeight = m_stitcher.height();
         switch (append(frame.toImage())) {
             case ScrollStitcher::Result::Unchanged:
                 if (m_finishing) {
                     accept();
                     return;
                 }
-                // A wheel event can be consumed by focus or a slow widget.
-                // Retry through the normal pointer and focus guards, leaving
-                // progressively more time to paint between attempts.
-                if (m_pendingWheel || ++m_unchanged == 2 || m_unchanged == 5) {
+                // Give delayed repaints five ticks before a single guarded
+                // retry. A widget may combine both events in one repaint.
+                if (m_pendingWheel || (++m_unchanged == 5 && m_safeRetry)) {
                     break;
                 }
-                if (m_unchanged >= 8) {
+                if (m_unchanged >= 10) {
                     if (m_scrolled) {
                         accept();
                     } else {
@@ -568,8 +569,18 @@ private:
             case ScrollStitcher::Result::LimitReached:
                 stop(tr("The capture reached its image size limit."));
                 return;
-            case ScrollStitcher::Result::Appended:
-                m_scrolled = hadFrame;
+            case ScrollStitcher::Result::Appended: {
+                // Two steps must still leave a quarter of the viewport for
+                // overlap. Until the first join, budget 120 px per detent
+                // (a common browser step). A crop replaces the first frame.
+                const int viewport =
+                  m_body.isEmpty() ? frame.height() : m_body.height();
+                const int step = previousHeight == 0
+                                   ? 120
+                                   : m_stitcher.height() -
+                                       (m_scrolled ? previousHeight : viewport);
+                m_safeRetry = step > 0 && step * 8 <= viewport * 3;
+                m_scrolled = previousHeight > 0;
                 m_unchanged = 0;
                 m_misses = 0;
                 m_status->setText(
@@ -579,6 +590,7 @@ private:
                     return;
                 }
                 break;
+            }
         }
         // Matching may take long enough for the user to change targets.
         const auto current = targetUnderPointer();
@@ -632,6 +644,7 @@ private:
     int m_misses = 0;
     bool m_pendingWheel = false;
     bool m_scrolled = false;
+    bool m_safeRetry = false;
     QPoint m_hint;
     QRect m_body;
     QString m_error;

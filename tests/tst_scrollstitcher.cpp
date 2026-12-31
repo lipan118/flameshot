@@ -41,6 +41,7 @@ private slots:
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
     void stickyHeadingAppears();
+    void linkHover();
 };
 
 void TestScrollStitcher::stitchesInDevicePixels()
@@ -180,6 +181,30 @@ void TestScrollStitcher::rejectsInvalidFramesAndRecovers()
     QCOMPARE(stitcher.append(next.convertToFormat(QImage::Format_RGB888)),
              Result::Appended);
     QCOMPARE(stitcher.image(), source.copy(0, 40, 320, 216));
+}
+
+void TestScrollStitcher::linkHover()
+{
+    const auto source = page(576);
+    auto first = source.copy(0, 0, 320, 480);
+    auto next = source.copy(0, 96, 320, 480);
+    for (auto* image : { &first, &next }) {
+        for (int y = 230; y < 238; ++y) {
+            for (int x = 20; x < 200; ++x) {
+                if (image->pixel(x, y) != qRgb(255, 255, 255)) {
+                    image->setPixel(x, y, qRgb(99, 168, 248));
+                }
+            }
+        }
+    }
+    ScrollStitcher stitcher;
+    QCOMPARE(stitcher.append(first), Result::Appended);
+    QCOMPARE(stitcher.append(next, true), Result::NoMatch);
+    QCOMPARE(stitcher.append(next, true, 390), Result::NoMatch);
+    QCOMPARE(stitcher.append(next, true, 235), Result::Appended);
+    QCOMPARE(stitcher.height(), source.height());
+    QCOMPARE(stitcher.image().copy(0, 480, 320, 96),
+             source.copy(0, 480, 320, 96));
 }
 
 void TestScrollStitcher::stickyHeadingAppears()
