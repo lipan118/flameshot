@@ -40,6 +40,7 @@ private slots:
     void rejectsAmbiguousContent();
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
+    void stickyHeadingAppears();
 };
 
 void TestScrollStitcher::stitchesInDevicePixels()
@@ -90,6 +91,20 @@ void TestScrollStitcher::rejectsAmbiguousContent()
     QCOMPARE(stitcher.append(stripes.copy(0, 24, 320, 120)), Result::NoMatch);
     QCOMPARE(stitcher.image(), start);
 
+    // Offsets 8 and 80 both match exactly. Only the smaller one gets
+    // enough unique votes because the true overlap contains repeated rows.
+    ScrollStitcher periodic;
+    QImage pattern(320, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < pattern.height(); ++y) {
+        std::fill_n(reinterpret_cast<QRgb*>(pattern.scanLine(y)),
+                    pattern.width(),
+                    qRgb(y % 72, 0, 0));
+    }
+    const auto first = pattern.copy(0, 0, 320, 120);
+    QCOMPARE(periodic.append(first), Result::Appended);
+    QCOMPARE(periodic.append(pattern.copy(0, 80, 320, 120)), Result::NoMatch);
+    QCOMPARE(periodic.image(), first);
+
     // Two otherwise convincing offsets in a sparse image. Both would pass
     // the changed-pixel budget, so neither should be picked arbitrarily.
     ScrollStitcher conflicting;
@@ -133,9 +148,28 @@ void TestScrollStitcher::rejectsInvalidFramesAndRecovers()
     QCOMPARE(stitcher.image(), source.copy(0, 40, 320, 216));
 }
 
+void TestScrollStitcher::stickyHeadingAppears()
+{
+    const auto source = page(680);
+    ScrollStitcher stitcher;
+    QCOMPARE(stitcher.append(source.copy(0, 0, 320, 480)), Result::Appended);
+    auto next = source.copy(0, 100, 320, 480);
+    for (int y = 0; y < 12; ++y) {
+        std::fill_n(
+          reinterpret_cast<QRgb*>(next.scanLine(y)), 320, qRgb(33, 44, 55));
+    }
+    QCOMPARE(stitcher.append(next), Result::NoMatch);
+    QCOMPARE(stitcher.append(next, true), Result::Appended);
+    QCOMPARE(stitcher.append(source.copy(0, 200, 320, 480), true),
+             Result::Appended);
+    QCOMPARE(stitcher.image(), source);
+}
+
 void TestScrollStitcher::respectsSizeLimit()
 {
     ScrollStitcher stitcher;
+    const QImage oversized(2048, 6145, QImage::Format_ARGB32);
+    QCOMPARE(stitcher.append(oversized), Result::LimitReached);
     const QImage source = page(32768, 32);
     QCOMPARE(stitcher.append(source), Result::LimitReached);
     const auto start = source.copy(0, 0, 32, 32767);

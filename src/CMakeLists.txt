@@ -108,14 +108,16 @@ endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(X11 QUIET)
-    if(TARGET X11::Xtst)
+    if(TARGET X11::Xtst AND TARGET X11::xcb)
         target_sources(flameshot PRIVATE
+            utils/scrollregion.cpp
+            utils/scrollregion.h
             utils/scrollstitcher.cpp
             utils/scrollstitcher.h
             widgets/capture/scrollcapture.cpp
             widgets/capture/scrollcapture.h
         )
-        target_link_libraries(flameshot X11::Xtst)
+        target_link_libraries(flameshot X11::Xtst X11::xcb)
         target_compile_definitions(flameshot PRIVATE HAVE_X11_SCROLL_CAPTURE)
     endif()
 endif()

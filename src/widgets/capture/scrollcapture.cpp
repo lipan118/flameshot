@@ -3,12 +3,15 @@
 #include "scrollcapture.h"
 #include "capturewidget.h"
 #include "core/flameshot.h"
+#include "utils/scrollregion.h"
 #include "utils/scrollstitcher.h"
 
 #include <QApplication>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -17,45 +20,128 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSocketNotifier>
+#include <QStandardPaths>
 #include <QTimer>
+#include <cstdlib>
 #include <memory>
 
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+#include <xcb/xcb.h>
 
 namespace {
+
+// Repeating the desktop shortcut runs the same command. Do not register
+// a second global shortcut or hard-code the user's choice of key.
+QString finishSocket()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
+           QStringLiteral("/flameshot-scroll-") + QStringLiteral(APP_VERSION);
+}
+
+struct CaptureTarget
+{
+    Window window = 0;
+    QRect bounds;
+};
+
+// Snapshot the stacking order before our own overlay covers the desktop.
+// Root children use the same window IDs as XQueryPointer during capture.
+QList<CaptureTarget> visibleWindows(QScreen* screen, Window root)
+{
+    std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> connection(
+      xcb_connect(nullptr, nullptr), xcb_disconnect);
+    auto* c = connection.get();
+    if (!c || xcb_connection_has_error(c)) {
+        return {};
+    }
+    auto* tree = xcb_query_tree_reply(c, xcb_query_tree(c, root), nullptr);
+    if (!tree) {
+        return {};
+    }
+    QList<CaptureTarget> targets;
+    const auto* windows = xcb_query_tree_children(tree);
+    const auto scale = screen->devicePixelRatio();
+    const auto origin = screen->geometry().topLeft();
+    for (int i = xcb_query_tree_children_length(tree) - 1; i >= 0; --i) {
+        const auto id = windows[i];
+        auto* attributes = xcb_get_window_attributes_reply(
+          c, xcb_get_window_attributes(c, id), nullptr);
+        const bool visible =
+          attributes && attributes->map_state == XCB_MAP_STATE_VIEWABLE &&
+          attributes->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT;
+        std::free(attributes);
+        if (!visible) {
+            continue;
+        }
+        auto* geo = xcb_get_geometry_reply(c, xcb_get_geometry(c, id), nullptr);
+        if (geo) {
+            QRect area((QPoint(geo->x, geo->y) - origin) / scale,
+                       QSize(geo->width, geo->height) / scale);
+            area = area.intersected(QRect(QPoint(), screen->size()));
+            if (area.width() >= 100 && area.height() >= 100) {
+                targets.append({ id, area });
+            }
+            std::free(geo);
+        }
+    }
+    std::free(tree);
+    return targets;
+}
 
 class RegionPicker : public QDialog
 {
     Q_DECLARE_TR_FUNCTIONS(RegionPicker)
 public:
-    explicit RegionPicker(QScreen* screen)
+    RegionPicker(QScreen* screen, Window root)
       : QDialog(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
       , m_desktop(screen->grabWindow(0))
+      , m_windows(visibleWindows(screen, root))
     {
         setGeometry(screen->geometry());
         setCursor(Qt::CrossCursor);
+        setMouseTracking(true);
+        highlight(QCursor::pos() - screen->geometry().topLeft());
         setWindowTitle(tr("Flameshot — Select scrolling region"));
     }
 
-    QRect region() const { return m_region; }
+    CaptureTarget target() const { return { m_target, m_region }; }
     bool hasImage() const { return !m_desktop.isNull(); }
 
 private:
+    void highlight(QPoint pos)
+    {
+        m_region = {};
+        m_target = 0;
+        for (const auto& candidate : m_windows) {
+            if (candidate.bounds.contains(pos)) {
+                m_region = candidate.bounds;
+                m_target = candidate.window;
+                break;
+            }
+        }
+        update();
+    }
+
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::RightButton) {
             reject();
         } else if (event->button() == Qt::LeftButton) {
             m_start = event->pos();
-            m_region = {};
+            highlight(m_start);
             update();
         }
     }
 
     void mouseMoveEvent(QMouseEvent* event) override
     {
-        if (event->buttons() & Qt::LeftButton) {
+        if (!(event->buttons() & Qt::LeftButton)) {
+            highlight(event->pos());
+        } else if ((m_start - event->pos()).manhattanLength() >=
+                   QApplication::startDragDistance()) {
             m_region =
               QRect(m_start, event->pos()).normalized().intersected(rect());
             update();
@@ -64,18 +150,22 @@ private:
 
     void mouseReleaseEvent(QMouseEvent* event) override
     {
-        if (event->button() == Qt::LeftButton) {
+        if (event->button() != Qt::LeftButton) {
+            return;
+        }
+        if ((m_start - event->pos()).manhattanLength() <
+            QApplication::startDragDistance()) {
+            highlight(event->pos());
+        } else {
             m_region =
               QRect(m_start, event->pos()).normalized().intersected(rect());
-            // Leave room for the controls outside the captured pixels.
-            if (m_region.width() >= 100 && m_region.height() >= 100 &&
-                (m_region.top() >= 64 || height() - m_region.bottom() > 64)) {
-                accept();
-            } else {
-                m_region = {};
-                m_retry = true;
-                update();
-            }
+        }
+        if (m_target && m_region.width() >= 100 && m_region.height() >= 100) {
+            accept();
+        } else {
+            m_region = {};
+            m_retry = true;
+            update();
         }
     }
 
@@ -88,17 +178,18 @@ private:
         p.setClipping(false);
         if (!m_region.isEmpty()) {
             p.setPen(QPen(QColor("#30c7ae"), 2));
-            p.drawRect(m_region);
-            return;
+            p.drawRect(m_region.adjusted(1, 1, -1, -1));
         }
         const QString text =
-          m_retry ? tr("Select at least 100 × 100. Leave space above or below "
-                       "for controls.")
-                  : tr("Drag over scrolling content only. Release to scroll "
-                       "down automatically. Esc cancels.");
+          m_retry ? tr("Choose a window or drag an area of at least 100 × 100.")
+                  : tr("Click scrolling content to capture its window · Drag "
+                       "for a region · Esc cancels");
         QRect box =
           p.fontMetrics().boundingRect(text).adjusted(-18, -12, 18, 12);
-        box.moveCenter(rect().center());
+        box.moveCenter(QPoint(rect().center().x(), 38));
+        if (box.contains(mapFromGlobal(QCursor::pos()))) {
+            box.moveBottom(height() - 14);
+        }
         p.setBrush(QColor("#18252f"));
         p.setPen(Qt::NoPen);
         p.drawRoundedRect(box, 8, 8);
@@ -107,6 +198,8 @@ private:
     }
 
     QPixmap m_desktop;
+    QList<CaptureTarget> m_windows;
+    Window m_target = 0;
     QPoint m_start;
     QRect m_region;
     bool m_retry = false;
@@ -126,33 +219,46 @@ class ScrollSession : public QDialog
 {
     Q_DECLARE_TR_FUNCTIONS(ScrollSession)
 public:
-    ScrollSession(QScreen* screen, QRect region, Display* display, Window focus)
+    ScrollSession(QScreen* screen,
+                  CaptureTarget target,
+                  Display* display,
+                  Window focus)
       : QDialog(nullptr,
                 Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
                   Qt::WindowDoesNotAcceptFocus | Qt::X11BypassWindowManagerHint)
       , m_screen(screen)
-      , m_region(region)
+      , m_region(target.bounds)
       , m_display(display)
       , m_focus(focus)
+      , m_target(target.window)
     {
         setWindowTitle(tr("Flameshot — Scrolling"));
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_X11DoNotAcceptFocus);
         auto* layout = new QHBoxLayout(this);
+        layout->addWidget(
+          new QLabel(tr("Click to finish · Esc to cancel"), this));
         m_status = new QLabel(tr("Starting…"), this);
         m_status->setMinimumWidth(
           fontMetrics().horizontalAdvance(tr("Move pointer into selection")) +
           20);
         layout->addWidget(m_status);
         m_done = new QPushButton(tr("Finish"), this);
-        m_done->setEnabled(false);
-        auto* cancel = new QPushButton(tr("Cancel"), this);
+
+        m_cancel = new QPushButton(tr("Cancel"), this);
         layout->addWidget(m_done);
-        layout->addWidget(cancel);
-        connect(m_done, &QPushButton::clicked, this, &QDialog::accept);
-        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+        layout->addWidget(m_cancel);
+        connect(m_done, &QPushButton::clicked, this, &ScrollSession::finish);
+        connect(m_cancel, &QPushButton::clicked, this, &QDialog::reject);
         adjustSize();
         const auto bounds = screen->geometry();
+        // Full-height windows have no margin for the controls. Keep them
+        // in the normally fixed title area and out of the sampled pixels.
+        if (m_region.top() < height() + 6 &&
+            bounds.height() - m_region.bottom() <= height() + 6) {
+            m_region.setTop(height() + 6);
+        }
+        const auto& region = m_region;
         const int x = qBound(0,
                              region.center().x() - width() / 2,
                              qMax(0, bounds.width() - width()));
@@ -160,7 +266,85 @@ public:
                                                    : region.bottom() + 7;
         move(bounds.topLeft() + QPoint(x, y));
         connect(&m_timer, &QTimer::timeout, this, &ScrollSession::step);
+        connect(&m_server, &QLocalServer::newConnection, this, [this]() {
+            if (auto* socket = m_server.nextPendingConnection()) {
+                socket->deleteLater();
+                finish();
+            }
+        });
+        connect(this, &QDialog::finished, this, [this]() {
+            m_timer.stop();
+            m_server.close();
+            if (m_input) {
+                m_input->setEnabled(false);
+            }
+            m_events.reset();
+        });
+    }
+
+    bool start()
+    {
+        // Use a separate connection so closing it always releases both
+        // passive grabs, including on cancel, focus loss and partial results.
+        m_events.reset(xcb_connect(nullptr, nullptr));
+        auto* c = m_events.get();
+        if (!c || xcb_connection_has_error(c)) {
+            return false;
+        }
+        const auto root = DefaultRootWindow(m_display);
+        m_escape = XKeysymToKeycode(m_display, XK_Escape);
+        if (!m_escape) {
+            return false;
+        }
+        const auto ok = [c](xcb_void_cookie_t request) {
+            auto* error = xcb_request_check(c, request);
+            const bool success = !error;
+            std::free(error);
+            return success;
+        };
+        // Only plain clicks and Escape. Leave desktop modifier shortcuts
+        // alone and account for Caps Lock and Num Lock.
+        for (const int mask : { 0, LockMask, Mod2Mask, LockMask | Mod2Mask }) {
+            if (!ok(xcb_grab_button_checked(c,
+                                            false,
+                                            root,
+                                            XCB_EVENT_MASK_BUTTON_PRESS |
+                                              XCB_EVENT_MASK_BUTTON_RELEASE,
+                                            XCB_GRAB_MODE_ASYNC,
+                                            XCB_GRAB_MODE_ASYNC,
+                                            XCB_NONE,
+                                            XCB_NONE,
+                                            1,
+                                            mask)) ||
+                !ok(xcb_grab_key_checked(c,
+                                         false,
+                                         root,
+                                         mask,
+                                         m_escape,
+                                         XCB_GRAB_MODE_ASYNC,
+                                         XCB_GRAB_MODE_ASYNC))) {
+                m_events.reset();
+                return false;
+            }
+        }
+        m_input = new QSocketNotifier(
+          xcb_get_file_descriptor(c), QSocketNotifier::Read, this);
+        connect(m_input,
+                &QSocketNotifier::activated,
+                this,
+                &ScrollSession::readInput);
+        m_server.setSocketOptions(QLocalServer::UserAccessOption);
+        // The calling process holds the GUI mutex, so only a stale socket
+        // can remain here after a crash.
+        QLocalServer::removeServer(finishSocket());
+        if (!m_server.listen(finishSocket())) {
+            m_input->setEnabled(false);
+            m_events.reset();
+            return false;
+        }
         m_timer.start(350);
+        QTimer::singleShot(0, this, &ScrollSession::readInput);
+        return true;
     }
 
     QImage resultImage() const { return m_stitcher.image(); }
@@ -168,6 +352,56 @@ public:
     bool hasCapture() const { return m_stitcher.height() > 0; }
 
 private:
+    void readInput()
+    {
+        while (m_events) {
+            auto* event = xcb_poll_for_event(m_events.get());
+            if (!event) {
+                if (xcb_connection_has_error(m_events.get())) {
+                    reject();
+                }
+                return;
+            }
+            const int type = event->response_type;
+            const int key =
+              reinterpret_cast<xcb_key_press_event_t*>(event)->detail;
+            std::free(event);
+            if (type == XCB_KEY_PRESS && key == m_escape) {
+                // Stop now but consume the release too, so neither half
+                // reaches the application underneath.
+                m_timer.stop();
+                m_cancelling = true;
+            } else if (type == XCB_KEY_RELEASE && key == m_escape) {
+                reject();
+                return;
+            } else if (type == XCB_BUTTON_PRESS) {
+                m_timer.stop();
+                m_cancelPressed = m_cancel->rect().contains(
+                  m_cancel->mapFromGlobal(QCursor::pos()));
+            } else if (type == XCB_BUTTON_RELEASE) {
+                if (m_cancelPressed) {
+                    reject();
+                } else {
+                    finish();
+                }
+                return;
+            }
+        }
+    }
+
+    void finish()
+    {
+        // Sample once more after the last wheel event has settled. Do not
+        // send another step or lose the last visible lines.
+        if (m_cancelling) {
+            return;
+        }
+        m_finishing = true;
+        if (!m_timer.isActive()) {
+            m_timer.start(100);
+        }
+    }
+
     Window targetUnderPointer() const
     {
         Window root, child;
@@ -192,6 +426,35 @@ private:
         return child;
     }
 
+    ScrollStitcher::Result append(const QImage& image)
+    {
+        using Result = ScrollStitcher::Result;
+        if (!m_body.isEmpty()) {
+            return m_stitcher.append(image.copy(m_body), true);
+        }
+        const auto result =
+          m_stitcher.append(image, m_stitcher.height() > image.height());
+        if (result != Result::NoMatch ||
+            m_stitcher.height() != image.height()) {
+            return result;
+        }
+        // The first wheel step reveals which pane actually moved. Only
+        // replace the initial frame after validating the cropped join.
+        const auto first = m_stitcher.image();
+        const auto body = detectScrollRegion(first, image, m_hint);
+        if (body.isEmpty() || body == image.rect()) {
+            return result;
+        }
+        ScrollStitcher cropped;
+        if (cropped.append(first.copy(body)) == Result::Appended &&
+            cropped.append(image.copy(body), true) == Result::Appended) {
+            m_stitcher = std::move(cropped);
+            m_body = body;
+            return Result::Appended;
+        }
+        return result;
+    }
+
     void step()
     {
         if (!m_screen || inputFocus(m_display) != m_focus) {
@@ -199,49 +462,73 @@ private:
             return;
         }
         const Window child = targetUnderPointer();
-        if (!child) {
+        if (!m_finishing && !child) {
             m_status->setText(tr("Move pointer into selection"));
             return;
         }
-        if (m_target && child != m_target) {
+        if (child && child != m_target) {
             stop(tr("The window under the pointer changed."));
             return;
         }
-        m_target = child;
         auto frame = m_screen->grabWindow(
           0, m_region.x(), m_region.y(), m_region.width(), m_region.height());
         if (frame.isNull()) {
             stop(tr("Could not read the selected area."));
             return;
         }
-        switch (m_stitcher.append(frame.toImage())) {
+        if (!hasCapture()) {
+            m_hint = (QCursor::pos() - m_screen->geometry().topLeft() -
+                      m_region.topLeft()) *
+                     frame.devicePixelRatio();
+        }
+        switch (append(frame.toImage())) {
             case ScrollStitcher::Result::Unchanged:
                 // Give slow applications a second chance to repaint.
-                if (++m_unchanged >= 3) {
+                if (!m_finishing && m_pendingWheel) {
+                    break;
+                }
+                if (m_finishing || ++m_unchanged >= 3) {
                     accept();
                 }
                 return;
             case ScrollStitcher::Result::NoMatch:
-                stop(tr("Could not align the next view. Exclude fixed headers "
-                        "and footers."));
+                // Smooth scrolling and slow repaints can expose transient
+                // frames. Re-sample without scrolling further.
+                m_unchanged = 0;
+                if (++m_misses < 4) {
+                    m_status->setText(tr("Waiting for content…"));
+                    return;
+                }
+                stop(tr("Content changed or moved too far. Try a taller region "
+                        "around the scrolling text."));
                 return;
             case ScrollStitcher::Result::LimitReached:
                 stop(tr("The capture reached its image size limit."));
                 return;
             case ScrollStitcher::Result::Appended:
                 m_unchanged = 0;
+                m_misses = 0;
                 m_status->setText(
                   tr("Captured %1 px").arg(m_stitcher.height()));
-                m_done->setEnabled(true);
+                if (m_finishing) {
+                    accept();
+                    return;
+                }
                 break;
         }
         // Matching may take long enough for the user to change targets.
+        const auto current = targetUnderPointer();
         if (inputFocus(m_display) != m_focus ||
-            targetUnderPointer() != m_target ||
-            QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier) {
-            stop(tr("Focus, pointer position or modifiers changed."));
+            (current && current != m_target)) {
+            stop(tr("The active window or scrolling target changed."));
             return;
         }
+        if (!current ||
+            QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier) {
+            m_pendingWheel = true;
+            return;
+        }
+        m_pendingWheel = false;
         if (!XTestFakeButtonEvent(m_display, Button5, True, 0) ||
             !XTestFakeButtonEvent(m_display, Button5, False, 0)) {
             stop(tr("Could not send a scroll event."));
@@ -263,14 +550,36 @@ private:
     Window m_focus;
     Window m_target = 0;
     QTimer m_timer;
+    QLocalServer m_server;
+    std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> m_events{
+        nullptr,
+        xcb_disconnect
+    };
+    QSocketNotifier* m_input = nullptr;
+    QPushButton* m_cancel;
+    bool m_cancelPressed = false;
+    bool m_finishing = false;
+    bool m_cancelling = false;
+    KeyCode m_escape = 0;
     ScrollStitcher m_stitcher;
     QLabel* m_status;
     QPushButton* m_done;
     int m_unchanged = 0;
+    int m_misses = 0;
+    bool m_pendingWheel = false;
+    QPoint m_hint;
+    QRect m_body;
     QString m_error;
 };
 
 } // namespace
+
+int finishScrollCapture()
+{
+    QLocalSocket socket;
+    socket.connectToServer(finishSocket());
+    return socket.waitForConnected(250) ? E_OK : E_ABORTED;
+}
 
 int runScrollCapture()
 {
@@ -293,9 +602,9 @@ int runScrollCapture()
         return E_GENERAL;
     }
     const auto focus = inputFocus(display.get());
-    QRect region;
+    CaptureTarget target;
     {
-        RegionPicker picker(screen);
+        RegionPicker picker(screen, DefaultRootWindow(display.get()));
         if (!picker.hasImage()) {
             return E_GENERAL;
         }
@@ -303,14 +612,21 @@ int runScrollCapture()
         if (!picker.exec() || !screen) {
             return E_ABORTED;
         }
-        region = picker.region();
+        target = picker.target();
     }
     QImage image;
     {
-        ScrollSession session(screen, region, display.get(), focus);
+        ScrollSession session(screen, target, display.get(), focus);
         QEventLoop loop;
         QObject::connect(
           &session, &QDialog::finished, &loop, &QEventLoop::quit);
+        if (!session.start()) {
+            QMessageBox::warning(
+              nullptr,
+              "Flameshot",
+              QObject::tr("Could not register scrolling capture controls."));
+            return E_GENERAL;
+        }
         session.show();
         loop.exec();
         const bool finished = session.result() == QDialog::Accepted;

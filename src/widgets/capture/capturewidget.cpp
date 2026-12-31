@@ -567,6 +567,9 @@ void CaptureWidget::onGridSizeChanged(int size)
 void CaptureWidget::startColorGrab()
 {
     if (m_sidePanel) {
+        if (!m_context.fullscreen) {
+            m_sidePanel->setPixmapOrigin(mapToGlobal(QPoint()));
+        }
         m_sidePanel->startColorGrab();
     }
 }
@@ -1542,7 +1545,10 @@ void CaptureWidget::initSelection()
     connect(m_selection, &SelectionWidget::geometryChanged, this, [this]() {
         QRect constrainedToCaptureArea =
           m_selection->geometry().intersected(rect());
-        m_context.selection = extendedRect(constrainedToCaptureArea);
+        m_context.selection =
+          !m_context.fullscreen && constrainedToCaptureArea == rect()
+            ? m_context.screenshot.rect()
+            : extendedRect(constrainedToCaptureArea);
 
         m_buttonHandler->hide();
         updateCursor();
@@ -1557,7 +1563,11 @@ void CaptureWidget::initSelection()
                 m_captureDone = true;
                 close();
             }
-            m_buttonHandler->updatePosition(m_selection->geometry());
+            if (m_context.fullscreen) {
+                m_buttonHandler->updatePosition(m_selection->geometry());
+            } else {
+                updateEditorViewport();
+            }
             m_buttonHandler->show();
         } else {
             m_buttonHandler->hide();

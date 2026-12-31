@@ -43,3 +43,13 @@ target_include_directories(tst_scrollstitcher PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_scrollstitcher PRIVATE Qt6::Gui Qt6::Test)
 
 add_test(NAME scrollstitcher COMMAND tst_scrollstitcher)
+
+add_executable(tst_scrollregion
+  tst_scrollregion.cpp
+  ${CMAKE_SOURCE_DIR}/src/utils/scrollregion.cpp
+)
+
+target_include_directories(tst_scrollregion PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_scrollregion PRIVATE Qt6::Gui Qt6::Test)
+
+add_test(NAME scrollregion COMMAND tst_scrollregion)

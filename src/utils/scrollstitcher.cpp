@@ -8,11 +8,12 @@
 namespace {
 
 // Keep within signed 16-bit raster coordinates. Bound the ARGB32 result
-// independently (256 MiB), since flattening needs a second copy of the strips.
+// to 48 MiB, leaving headroom for PNG encoding and the D-Bus byte array
+// used by the clipboard daemon.
 bool exceedsLimit(int width, int height)
 {
     return width > 32767 || height > 32767 ||
-           qint64(width) * height > 64 * 1024 * 1024;
+           qint64(width) * height > 12 * 1024 * 1024;
 }
 
 // Ignore narrow side gutters (e.g. a scrollbar) for matching only.
@@ -22,26 +23,30 @@ const QRgb* row(const QImage& image, int y)
            image.width() / 32;
 }
 
-QHash<size_t, int> uniqueRows(const QImage& image, int width)
+QHash<size_t, int> uniqueRows(const QImage& image,
+                              int width,
+                              QVector<size_t>& hashes)
 {
     QHash<size_t, int> rows;
     for (int y = 0; y < image.height(); ++y) {
-        auto& position = rows[qHashBits(row(image, y), width * sizeof(QRgb))];
+        hashes.append(qHashBits(row(image, y), width * sizeof(QRgb)));
+        auto& position = rows[hashes.last()];
         // Store one-based positions so zero means unseen and -1 repeated.
         position = position == 0 ? y + 1 : -1;
     }
     return rows;
 }
 
-int scrollOffset(const QImage& previous, const QImage& frame)
+int scrollOffset(const QImage& previous, const QImage& frame, int minVotes = 3)
 {
     if (previous == frame) {
         return 0;
     }
 
     const int width = frame.width() - 2 * (frame.width() / 32);
-    const auto before = uniqueRows(previous, width);
-    const auto after = uniqueRows(frame, width);
+    QVector<size_t> prevHashes, nextHashes;
+    const auto before = uniqueRows(previous, width, prevHashes);
+    const auto after = uniqueRows(frame, width, nextHashes);
 
     // A blank row or repeated line of text can match at many offsets.
     // Require three independent rows to agree on a single displacement,
@@ -58,8 +63,19 @@ int scrollOffset(const QImage& previous, const QImage& frame)
             offset = dy;
         }
     }
-    if (offset < 0) {
+    if (offset < 0 || votes.value(offset) < minVotes) {
         return -1;
+    }
+
+    // A periodic pattern can have a second exact overlap made exclusively
+    // of repeated rows. Those rows cast no votes above. Reject such a join.
+    for (int dy = 0; dy <= 3 * frame.height() / 4; ++dy) {
+        if (dy != offset &&
+            std::memcmp(prevHashes.constData() + dy,
+                        nextHashes.constData(),
+                        (frame.height() - dy) * sizeof(size_t)) == 0) {
+            return -1;
+        }
     }
 
     // Verify the actual overlap, allowing up to 0.5% of its pixels to
@@ -83,7 +99,8 @@ int scrollOffset(const QImage& previous, const QImage& frame)
 
 } // namespace
 
-ScrollStitcher::Result ScrollStitcher::append(const QImage& frame)
+ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
+                                              bool allowHeader)
 {
     if (frame.isNull() ||
         (!m_previous.isNull() &&
@@ -99,8 +116,21 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame)
         return Result::LimitReached;
     }
 
-    const int added = m_previous.isNull() ? current.height()
-                                          : scrollOffset(m_previous, current);
+    int added = m_previous.isNull() ? current.height()
+                                    : scrollOffset(m_previous, current);
+    if (added < 0 && allowHeader && current.height() >= 128) {
+        // A sticky heading can appear after the moving pane was detected.
+        // Only the top of the overlap is affected. Require stronger evidence
+        // from the rest and keep the original pixels, including the first
+        // heading. Only new rows at the bottom are appended.
+        const auto body =
+          current.rect().adjusted(0, current.height() / 32, 0, 0);
+        const auto oldBody = m_previous.copy(body);
+        const auto newBody = current.copy(body);
+        if (!oldBody.isNull() && !newBody.isNull()) {
+            added = scrollOffset(oldBody, newBody, 12);
+        }
+    }
     if (added < 0) {
         return Result::NoMatch;
     }

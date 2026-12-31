@@ -34,6 +34,8 @@ public:
                              qreal displayScale,
                              QWidget* parent = nullptr);
 
+    void setPixmapOrigin(const QPoint& origin) { m_pixmapOrigin = origin; }
+
 signals:
     void colorChanged(const QColor& color);
     void toolSizeChanged(int size);
