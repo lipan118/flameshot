@@ -172,6 +172,35 @@ int scrollOffset(const QImage& previous,
     return offset;
 }
 
+// A stationary status badge can cover the last rows of a file list.
+// Only forgive mismatches that are still at the same screen coordinates.
+// Other changes must fit the normal per-pixel budget.
+bool stationaryFooter(const QImage& previous,
+                      const QImage& current,
+                      int dy,
+                      int band)
+{
+    const int width = current.width() - 2 * (current.width() / 32);
+    int budget = width * band / 200;
+    int fixed = 0;
+    for (int y = current.height() - band; y < current.height(); ++y) {
+        const auto* old = row(previous, y);
+        const auto* aligned = row(current, y - dy);
+        const auto* now = row(current, y);
+        for (int x = 0; x < width; ++x) {
+            if (old[x] == aligned[x]) {
+                continue;
+            }
+            if (old[x] == now[x]) {
+                ++fixed;
+            } else if (--budget < 0) {
+                return false;
+            }
+        }
+    }
+    return fixed > width * band / 200;
+}
+
 } // namespace
 
 ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
@@ -215,6 +244,23 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
                                  12);
         }
     }
+    int overlap = 0;
+    if (added == -1 && allowHeader && current.height() >= 128) {
+        // Retry without the bottom band, keeping the original displacement
+        // range for ambiguity checks. Never retry an ambiguous join (-2).
+        const int band = current.height() / 16;
+        const auto body = current.rect().adjusted(0, 0, 0, -band);
+        const auto oldBody = m_previous.copy(body);
+        const auto newBody = current.copy(body);
+        if (!oldBody.isNull() && !newBody.isNull()) {
+            const int dy = scrollOffset(
+              oldBody, newBody, current.height(), m_pointerY, pointerY, 12);
+            if (dy > 0 && stationaryFooter(m_previous, current, dy, band)) {
+                added = dy;
+                overlap = band;
+            }
+        }
+    }
     if (added < 0) {
         return Result::NoMatch;
     }
@@ -225,16 +271,21 @@ ScrollStitcher::Result ScrollStitcher::append(const QImage& frame,
         return Result::LimitReached;
     }
 
-    // Keep only the new rows and the latest viewport. Reallocating a tall
-    // image on every scroll would copy the same pixels over and over.
-    const auto strip =
-      m_previous.isNull()
-        ? current
-        : current.copy(0, current.height() - added, current.width(), added);
+    // Replace the old badge with newly exposed pixels. A short final
+    // scroll may already fit the ordinary matching tolerance.
+    if (!m_strips.isEmpty() && m_strips.last().overlap > 0) {
+        overlap = m_strips.last().overlap;
+    }
+    const auto strip = m_previous.isNull()
+                         ? current
+                         : current.copy(0,
+                                        current.height() - added - overlap,
+                                        current.width(),
+                                        added + overlap);
     if (strip.isNull()) {
         return Result::LimitReached;
     }
-    m_strips.append(strip);
+    m_strips.append(Strip{ strip, overlap });
     m_previous = current;
     m_pointerY = pointerY;
     m_height += added;
@@ -253,10 +304,11 @@ QImage ScrollStitcher::image() const
     result.setDevicePixelRatio(m_previous.devicePixelRatio());
     int y = 0;
     for (const auto& strip : m_strips) {
-        for (int i = 0; i < strip.height(); ++i) {
+        y -= strip.overlap;
+        for (int i = 0; i < strip.pixels.height(); ++i) {
             std::memcpy(result.scanLine(y++),
-                        strip.constScanLine(i),
-                        strip.width() * sizeof(QRgb));
+                        strip.pixels.constScanLine(i),
+                        strip.pixels.width() * sizeof(QRgb));
         }
     }
     return result;

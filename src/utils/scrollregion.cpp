@@ -277,8 +277,24 @@ QRect movingRegion(const QImage& a, const QImage& b, int dy, bool checkThumbs)
     auto fixedColumn = [&](int x, int adjacent) {
         // The same glyph edge can recur in a scrolling line, so require
         // the adjacent column to be stationary over the whole text block.
-        if (columns[x] || columns[adjacent]) {
+        if (columns[x]) {
             return false;
+        }
+        if (columns[adjacent]) {
+            // A list separator may move all the way to the window edge.
+            // On retry, stop only at an unbroken, contrasting border.
+            if (!checkThumbs) {
+                return false;
+            }
+            const auto border = line(a, top)[x];
+            for (int y = top; y <= bottom; ++y) {
+                if (line(a, y)[x] != border || line(b, y)[x] != border ||
+                    line(a, y)[adjacent] == border ||
+                    line(b, y)[adjacent] == border) {
+                    return false;
+                }
+            }
+            return true;
         }
         for (int y = top; y <= bottom; ++y) {
             const auto* row = line(a, y);
@@ -297,8 +313,11 @@ QRect movingRegion(const QImage& a, const QImage& b, int dy, bool checkThumbs)
     }
 
     // Recover leading/trailing whitespace, without crossing fixed toolbars.
-    const int begin = std::max(left, gutter);
-    const int end = std::min(right + 1, w - gutter);
+    // A shadow can place a scrollbar inside the original matching area.
+    // On retry, also exclude the detected pane's own side gutters.
+    const int margin = checkThumbs ? (right - left + 1) / 32 : 0;
+    const int begin = std::max(left + margin, gutter);
+    const int end = std::min(right + 1 - margin, w - gutter);
     if (end <= begin) {
         return {};
     }

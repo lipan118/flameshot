@@ -43,6 +43,7 @@ private slots:
     void rejectsInvalidFramesAndRecovers();
     void respectsSizeLimit();
     void stickyHeadingAppears();
+    void stationaryFooter();
     void stalePointer();
     void linkHover_data();
     void linkHover();
@@ -285,6 +286,35 @@ void TestScrollStitcher::linkHover()
     QCOMPARE(stitcher.height(), source.height());
     QCOMPARE(stitcher.image().copy(0, 480, 320, 96),
              source.copy(0, 480, 320, 96));
+}
+
+void TestScrollStitcher::stationaryFooter()
+{
+    const auto source = page(687);
+    const auto badge = [](QImage& image, QRgb color) {
+        for (int y = image.height() - 18; y < image.height(); ++y) {
+            std::fill_n(
+              reinterpret_cast<QRgb*>(image.scanLine(y)) + 165, 145, color);
+        }
+    };
+    ScrollStitcher stitcher;
+    for (int y : { 0, 98, 198, 207 }) {
+        auto frame = source.copy(0, y, 320, 480);
+        badge(frame, qRgb(201, 202, 203));
+        QCOMPARE(stitcher.append(frame, true), Result::Appended);
+        auto expected = source.copy(0, 0, 320, 480 + y);
+        badge(expected, qRgb(201, 202, 203));
+        QCOMPARE(stitcher.image(), expected);
+    }
+
+    ScrollStitcher changed;
+    auto first = source.copy(0, 0, 320, 480);
+    badge(first, qRgb(180, 40, 45));
+    QCOMPARE(changed.append(first), Result::Appended);
+    auto second = source.copy(0, 98, 320, 480);
+    badge(second, qRgb(0, 255, 0));
+    QCOMPARE(changed.append(second, true), Result::NoMatch);
+    QCOMPARE(changed.image(), first);
 }
 
 void TestScrollStitcher::stickyHeadingAppears()

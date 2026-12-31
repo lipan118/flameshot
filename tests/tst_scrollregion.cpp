@@ -36,6 +36,7 @@ private slots:
     void splitWindow_data();
     void splitWindow();
     void scrollbar();
+    void insetScrollbar();
     void edgeContent();
     void numberedDocument();
     void gutterOnly();
@@ -77,6 +78,28 @@ void TestScrollRegion::splitWindow()
                               QRect(805, 0, 395, separator),
                               QRect(805, separator + 5, 395, 795 - separator) };
     QCOMPARE(detectScrollPanes(window, 100), panes);
+}
+
+void TestScrollRegion::insetScrollbar()
+{
+    // A window shadow places the moving scrollbar inside the original
+    // matching area but outside the text area of the detected pane.
+    const QRect body(0, 30, 668, 360);
+    auto first = view(body, 0);
+    auto next = view(body, 44);
+    for (auto* image : { &first, &next }) {
+        QPainter p(image);
+        p.fillRect(668, 0, 52, 420, Qt::darkGray);
+        p.fillRect(0, 0, 668, 30, Qt::black);
+        p.fillRect(0, 390, 668, 30, Qt::black);
+        for (int y = 30; y < 390; ++y) {
+            if ((y + (image == &first ? 0 : 44)) % 25 == 0) {
+                p.fillRect(0, y, body.width(), 1, Qt::lightGray);
+            }
+        }
+        p.fillRect(660, image == &first ? 32 : 58, 6, 135, Qt::gray);
+    }
+    QCOMPARE(detectScrollRegion(first, next, { 220, 160 }), body);
 }
 
 void TestScrollRegion::gutterOnly()
